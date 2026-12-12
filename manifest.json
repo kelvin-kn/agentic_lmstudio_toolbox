@@ -1,0 +1,8 @@
+{
+  "type": "plugin",
+  "runner": "node",
+  "owner": "crunch3r",
+  "name": "ai-toolbox",
+  "version": "v1.9.26",
+  "revision": 1
+}

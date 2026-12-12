@@ -1,0 +1,57 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+
+# Test coverage
+coverage/
+
+# IDE files
+.vscode/
+.idea/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# Environment files
+.env
+.env.local
+
+# AI Toolbox internal state, cache & backup files (machine-specific & auto-generated)
+.ai_toolbox_backups/
+.ai_toolbox_*
+.ai_toolbox/
+
+# AI Toolbox hidden session context (auto-generated, never commit)
+.session_context/
+# Backup files (auto-generated during development)
+*.bak
+# AI Toolbox internal plans & drafts (never commit)
+future_improvements/
+.session_index.json
+
+
+# Per-install state (machine-specific, never commit)
+install-state.json
+
+# Local Hub-simple README artifact (owner-local working copy - never commit/push)
+README.MD_LMS_HUB_SIMPLE.md
+
+# LM Studio Hub listing mirror (local artifact, EN-only per owner decision 16.10 — never commit/push)
+readme_lm.md
+
+# Hub-facing description candidate (owner-local working copy - decided 09.11, never commit/push)
+README_LM_STUDIO_SIMPLE.md
+
+# Owner-local internal artifacts (never commit/push)
+MEMORY_FACTS.md
+RESEARCH_budget-guard.md
+.git-commit-msg.txt
+
+# LM Studio Hub publish staging (pack:hub artifact - never commit)
+publish/
