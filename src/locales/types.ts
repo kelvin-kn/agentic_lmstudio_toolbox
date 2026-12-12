@@ -95,7 +95,6 @@ export interface SelectOptionLabels {
  */
 export interface UiLabels {
   languageRow: UiFieldLabels & { options: SelectOptionLabels };
-  godMode: UiFieldLabels;
   fileSystem: UiFieldLabels;
   webSearch: UiFieldLabels;
   packageManage: UiFieldLabels;
@@ -129,11 +128,17 @@ export interface UiLabels {
   browserTimeout: UiFieldLabels;
   headlessMode: UiFieldLabels;
   pathValidationEnabled: UiFieldLabels;
+  workspaceRoot: UiFieldLabels;
+  allowedRoots: UiFieldLabels;
+  protectedPaths: UiFieldLabels;
+  confirmDestructive: UiFieldLabels;
+  toolProfile: UiFieldLabels;
+  auditLog: UiFieldLabels;
+  allowRemoteSecondaryAgent: UiFieldLabels;
   binaryFileDetection: UiFieldLabels;
   regexReDoSProtection: UiFieldLabels;
   statePersistenceEnabled: UiFieldLabels;
   notificationsEnabled: UiFieldLabels;
-  updateCheckEnabled: UiFieldLabels;
   temporalAwareness: UiFieldLabels;
   dateFormatStyle: UiFieldLabels & { options: { standard: string; heuteIst: string } };
   contextGuardEnabled: UiFieldLabels;

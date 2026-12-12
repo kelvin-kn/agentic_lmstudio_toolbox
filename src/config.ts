@@ -55,12 +55,6 @@ export const ConfigSchema = z.object({
   clusterAwareToolOrder: z.boolean().default(true).describe('Sort exposed tools by priority tier + module centrality instead of alphabetically'),
 
 
-  // ── ⚠️ GOD MODE (Enable ALL tools at once) ──────────────────────
-
-  godMode: z.boolean().default(false).describe('⚠️ WARNING: Enables every tool category. Use with caution.'),
-
-
-
   // ── 📚 DOCUMENT RAG / CHAT WITH FILES ───────────────────────────
 
   documentRAG: z.boolean().default(true).describe('Enable file indexing and semantic search for chat'),
@@ -119,6 +113,22 @@ export const ConfigSchema = z.object({
 
   maxRegexLength: z.number().min(1).max(1000).default(500),
 
+  // ── Sandbox & safety ─────────────────────────────────────────────
+  /** Only user tree writable inside the cage. Empty = ~/AI-Workspace. */
+  workspaceRoot: z.string().default('').describe('Root directory the model may read and write. Leave empty for ~/AI-Workspace. Everything outside it is denied by the path jail.'),
+  /** Extra roots to trust, one per line. They must also be bound by the sandbox launcher. */
+  allowedRoots: z.string().default('').describe('Additional allowed roots, one per line (e.g. ~/Projects). The sandbox launcher must bind them too.'),
+  /** Extra protected path patterns, one per line. */
+  protectedPaths: z.string().default('').describe('Extra protected path patterns, one per line (basenames, path fragments or *.ext). Defaults already deny .ssh, .gnupg, .env, keys and credential stores.'),
+  /** Destructive tools require an explicit confirm:true argument. */
+  confirmDestructive: z.boolean().default(true).describe('Require confirm:true before delete_path / delete_files_by_pattern. Deleted items move to .trash, never rm -rf.'),
+  /** Tool exposure profile: keep 143 schemas out of small context windows. */
+  toolProfile: z.enum(['core', 'dev', 'full']).default('dev').describe('core = essentials only, dev = common development tools, full = every tool. find_tools/call_tool reach the rest in any profile.'),
+  /** Local JSONL audit ledger. */
+  auditLog: z.boolean().default(true).describe('Write a local audit.jsonl record for every tool call (paths and hosts only; content is hashed). Never uploaded.'),
+  /** Secondary agent endpoint must be loopback unless explicitly allowed. */
+  allowRemoteSecondaryAgent: z.boolean().default(false).describe('Allow consult_secondary_agent to call a non-loopback endpoint. Off by default so local data cannot be sent to a remote server.'),
+
 
 
   // State Management
@@ -142,9 +152,6 @@ export const ConfigSchema = z.object({
   // Notification Settings
 
   notificationsEnabled: z.boolean().default(true),
-
-  // 📦 PLUGIN UPDATE CHECK (19.10; source switched to the published hub .VERSION file per owner GO, see src/updateChecker.ts): quiet hub check — notify only when a strictly-newer release exists
-  updateCheckEnabled: z.boolean().default(true).describe('Quietly check the LM Studio hub for newer plugin releases (published .VERSION file) and show an in-app notification or in-chat line when one is found'),
 
   // Temporal Awareness (merged from up_to_date)
   temporalAwareness: z.boolean().default(true).describe('Enable automatic date/time injection into prompts'),
@@ -240,8 +247,6 @@ export const DEFAULT_CONFIG: PluginConfig = {
 
   vectorRAG: true,
 
-  godMode: false,
-
   documentRAG: true,
 
   retrievalLimit: 5,
@@ -250,7 +255,7 @@ export const DEFAULT_CONFIG: PluginConfig = {
 
   executionJavaScript: true,
 
-  executionPython: true,
+  executionPython: false,
 
   executionTerminal: false,
 
@@ -274,6 +279,15 @@ export const DEFAULT_CONFIG: PluginConfig = {
 
   pathValidationEnabled: true,
 
+  // Sandbox & safety defaults — see the schema for the full description.
+  workspaceRoot: '',
+  allowedRoots: '',
+  protectedPaths: '',
+  confirmDestructive: true,
+  toolProfile: 'dev',
+  auditLog: true,
+  allowRemoteSecondaryAgent: false,
+
   binaryFileDetection: true,
 
   regexReDoSProtection: true,
@@ -289,9 +303,6 @@ stateMaxSize: 262144,
   language: 'auto',
 
   notificationsEnabled: true,
-
-  // 📦 19.10 plugin update check (src/updateChecker.ts; hub .VERSION source per owner GO): quiet hub check + in-app/in-chat notify — matches the zod default above
-  updateCheckEnabled: true,
 
   temporalAwareness: true,
 
@@ -395,20 +406,6 @@ export function buildConfigSchematics(ui?: UiLabels) {
     ],
 
   }, DEFAULT_CONFIG.language)
-
-
-
-  // ⚠️ GOD MODE - TOP PRIORITY WARNING TOGGLE ⚠️
-
-  .field('godMode', 'boolean', { 
-
-    displayName: ui?.godMode.displayName ?? '⚡⚠️ GOD MODE - Enable ALL Tools ⚠️⚡',
-
-    subtitle: ui?.godMode.subtitle ?? 'WARNING: Activates every tool category instantly. Use with caution.',
-
-    hint: ui?.godMode.hint ?? 'When enabled, ALL individual toggles are bypassed and every tool is activated regardless of settings.',
-
-  }, DEFAULT_CONFIG.godMode)
 
 
 
@@ -736,6 +733,23 @@ export function buildConfigSchematics(ui?: UiLabels) {
 
   .field('pathValidationEnabled', 'boolean', { displayName: ui?.pathValidationEnabled.displayName ?? '🔒 Path Validation', hint: ui?.pathValidationEnabled.hint ?? 'Prevent directory traversal attacks' }, DEFAULT_CONFIG.pathValidationEnabled)
 
+  // ── Sandbox & safety ─────────────────────────────────────────────
+  .field('workspaceRoot', 'string', { displayName: '📁 Workspace Root', hint: 'Only tree the model may read/write. Empty = ~/AI-Workspace. The sandbox launcher binds this directory.' }, DEFAULT_CONFIG.workspaceRoot)
+  .field('allowedRoots', 'string', { displayName: '📂 Attached Roots', hint: 'Extra allowed roots, one per line. They must also be bound by the launcher.' }, DEFAULT_CONFIG.allowedRoots)
+  .field('protectedPaths', 'string', { displayName: '🔐 Protected Patterns', hint: 'Extra protected patterns, one per line (.ssh, .env, *.pem, …). Defaults already deny secrets and keys.' }, DEFAULT_CONFIG.protectedPaths)
+  .field('confirmDestructive', 'boolean', { displayName: '🗑️ Confirm Destructive Ops', hint: 'Require confirm:true. Deletions move to .trash, never rm -rf.' }, DEFAULT_CONFIG.confirmDestructive)
+  .field('toolProfile', 'select', {
+    displayName: '🧰 Tool Profile',
+    options: [
+      { value: 'core', displayName: 'Core — smallest context' },
+      { value: 'dev', displayName: 'Development — recommended' },
+      { value: 'full', displayName: 'Full — every tool' },
+    ],
+    hint: 'Controls how many tool schemas are sent. find_tools/call_tool reach hidden tools in every profile.',
+  }, DEFAULT_CONFIG.toolProfile)
+  .field('auditLog', 'boolean', { displayName: '📝 Audit Log', hint: 'Local JSONL record of every tool call (paths/hosts only, content hashed). Never uploaded.' }, DEFAULT_CONFIG.auditLog)
+  .field('allowRemoteSecondaryAgent', 'boolean', { displayName: '🌐 Remote Secondary Agent', hint: 'Allow consult_secondary_agent to use a non-loopback endpoint. Off keeps local data on this machine.' }, DEFAULT_CONFIG.allowRemoteSecondaryAgent)
+
   .field('binaryFileDetection', 'boolean', { displayName: ui?.binaryFileDetection.displayName ?? '📁 Binary File Detection', hint: ui?.binaryFileDetection.hint ?? 'Detect binary files via null byte check' }, DEFAULT_CONFIG.binaryFileDetection)
 
   .field('regexReDoSProtection', 'boolean', { displayName: ui?.regexReDoSProtection.displayName ?? '🛡️ ReDoS Protection', hint: ui?.regexReDoSProtection.hint ?? 'Protect against regex denial-of-service' }, DEFAULT_CONFIG.regexReDoSProtection)
@@ -753,13 +767,6 @@ export function buildConfigSchematics(ui?: UiLabels) {
 
 
   .field('notificationsEnabled', 'boolean', { displayName: ui?.notificationsEnabled.displayName ?? '🔔 Desktop Notifications', hint: ui?.notificationsEnabled.hint ?? 'Show system notifications' }, DEFAULT_CONFIG.notificationsEnabled)
-
-  // ── 📦 PLUGIN UPDATE CHECK (19.10) ───────────────────────────────
-  .field('updateCheckEnabled', 'boolean', {
-    displayName: ui?.updateCheckEnabled.displayName ?? '🔄 Plugin Update Check',
-    subtitle: ui?.updateCheckEnabled.subtitle ?? 'Quiet LM Studio hub .VERSION check — no new tools, no OS permissions',
-    hint: ui?.updateCheckEnabled.hint ?? "Once per day the plugin quietly checks the published LM Studio hub .VERSION file for a strictly-newer release. If one exists it notifies via desktop toast (Desktop Notifications ON) or a single in-chat line (OFF). Silent when you are up to date or on a dismissed version; state survives reinstalls.",
-  }, DEFAULT_CONFIG.updateCheckEnabled)
 
   // ⏰ TEMPORAL AWARENESS (from up_to_date)
   .field('temporalAwareness', 'boolean', {
