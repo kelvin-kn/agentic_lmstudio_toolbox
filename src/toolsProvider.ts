@@ -11,6 +11,11 @@
 import type { Tool, ToolsProviderController } from '@lmstudio/sdk';
 import type { PluginConfig } from './config.js';
 import { configSchematics } from './config.js';
+import * as fs from 'fs';
+import * as path from 'path';
+import { getWorkspaceRoot, PathDeniedError } from './sandbox/paths.js';
+import { setAuditEnabled } from './audit.js';
+import { audit, describeArgs, hashArgs } from './audit.js';
 import { StateManager } from './stateManager.js';
 import { BackgroundCommandManager } from './backgroundCommands.js';
 // Tool registration functions — all tools remain available for runtime enable/disable via config toggles.
@@ -36,6 +41,7 @@ import { registerTextProcessingTools } from './tools/textProcessingTools.js';
 import { registerUiGenerationTools } from './tools/uiGenerationTools.js';
 import { registerWebResearchTools } from './tools/webResearchTools.js';
 import { registerRepeatToolReminderTools } from './tools/repeatToolReminderTools.js';
+import { registerMetaTools, filterByProfile } from './tools/metaTools.js';
 // RESTORE-SESSION-CONTEXT (25.09): composite read-only "read session mem" bootstrap tool — rides the contextManagement toggle with the memory family.
 import { registerRestoreSessionContextTool } from './tools/restoreSessionContextTool.js';
 // MEMORY-RECALL (03.11): read-only ID-first recall (mode=index/fetch) over context entries + memory facts + sessions index; additive, no StateManager dependency.
@@ -46,10 +52,6 @@ import { registerMemoryRecallTool } from './tools/memoryRecallTool.js';
 // and the minifier is a pure module (type-only imports), so static loading is safe and cheap.
 import { minifyTools } from './toolsSchemaMinifier.js';
 import { reportToolSchemas, getToolOverheadChars } from './toolOverhead.js'; // FIX #2 (30.10): fresh host-history recount needs the tool-definition overhead parity with PART B's Step 0.5 / FIX-1A char sums
-// 📦 UPDATE-CHECK (19.10): quiet GitHub Releases check + in-app notify — non-fatal side effect hosted at provider exit; module is a pure state+fetch helper (no tool registration, no cycles).
-import { getUpdateStatus, hasBeenNotified, markNotified, markToastDispatched, LOCAL_VERSION } from './updateChecker.js'; // UPDATE-ANNOUNCE (19.10): the announcement accessor is consumed by promptPreprocessor.ts via its OWN direct updateChecker import — deliberately NOT re-exported through here (eslint no-unused-vars would flag it; 21:0x)
-// 📦 UPDATE-CHECK PHASE 2 (19.10, owner GO): dismiss-reminder tool — the user-facing half of the dismissed[] machinery Phase 1 built without a caller; same gate as the check itself.
-import { registerUpdateReminderTools } from './tools/updateReminderTools.js';
 // FIX #20 (A1+A2): mid-loop context growth — payload bookkeeping + proactive checkpoint guard.
 import { autoTracker } from './autoTracker.js';
 import { TokenStatsManager, estimateTokensFromChars, estimateTokensFromCharsOfClass } from './tokenStatsManager.js'; // CTX-EST A (31.10): class-aware variant for the mid-loop payload self-size term
@@ -236,7 +238,6 @@ export async function toolsProvider(ctl: ToolsProviderController): Promise<Tool[
     textProcessing: pluginConfig.get('textProcessing'),
     refactorCode: pluginConfig.get('refactorCode'),
     utility: pluginConfig.get('utility'),
-    godMode: pluginConfig.get('godMode'),
     documentRAG: pluginConfig.get('documentRAG'),
     retrievalLimit: pluginConfig.get('retrievalLimit'),
     retrievalAffinityThreshold: pluginConfig.get('retrievalAffinityThreshold'),
@@ -253,6 +254,13 @@ export async function toolsProvider(ctl: ToolsProviderController): Promise<Tool[
     gitAutoCommit: pluginConfig.get('gitAutoCommit'),
     defaultBranch: pluginConfig.get('defaultBranch'),
     pathValidationEnabled: pluginConfig.get('pathValidationEnabled'),
+    workspaceRoot: pluginConfig.get('workspaceRoot'),
+    allowedRoots: pluginConfig.get('allowedRoots'),
+    protectedPaths: pluginConfig.get('protectedPaths'),
+    confirmDestructive: pluginConfig.get('confirmDestructive'),
+    toolProfile: pluginConfig.get('toolProfile') as 'core' | 'dev' | 'full',
+    auditLog: pluginConfig.get('auditLog'),
+    allowRemoteSecondaryAgent: pluginConfig.get('allowRemoteSecondaryAgent'),
     binaryFileDetection: pluginConfig.get('binaryFileDetection'),
     regexReDoSProtection: pluginConfig.get('regexReDoSProtection'),
     maxRegexLength: pluginConfig.get('maxRegexLength'),
@@ -260,8 +268,6 @@ export async function toolsProvider(ctl: ToolsProviderController): Promise<Tool[
     stateMaxSize: pluginConfig.get('stateMaxSize'),
     language: pluginConfig.get('language') as 'en' | 'de' | 'zh-CN' | 'zh-TW',
     notificationsEnabled: pluginConfig.get('notificationsEnabled'),
-    // 📦 UPDATE-CHECK (19.10): quiet GitHub Releases check — exhaustive-literal completeness after config.ts schema extension (see src/updateChecker.ts)
-    updateCheckEnabled: pluginConfig.get('updateCheckEnabled'),
     temporalAwareness: pluginConfig.get('temporalAwareness'),
     dateFormatStyle: pluginConfig.get('dateFormatStyle') as 'standard' | 'heuteIst',
     contextGuardEnabled: pluginConfig.get('contextGuardEnabled'),
@@ -297,6 +303,28 @@ export async function toolsProvider(ctl: ToolsProviderController): Promise<Tool[
     contextUsageFooter: pluginConfig.get('contextUsageFooter'), // LLM-side limit awareness (02.10; widened 03.10 per option B): usage footer — appended to strings + additive ctx_footer field on plain objects, gated at 50% window usage
   };
 
+  // Publish the sandbox policy before any tool resolves a path. The sandbox launcher exports
+  // AGENTIC_WORKSPACE_ROOT/AGENTIC_ALLOWED_ROOTS; the settings panel can override them here.
+  try {
+    if (config.workspaceRoot && config.workspaceRoot.trim()) {
+      process.env.AGENTIC_WORKSPACE_ROOT = config.workspaceRoot.trim();
+    }
+    if (config.allowedRoots && config.allowedRoots.trim()) {
+      process.env.AGENTIC_ALLOWED_ROOTS = config.allowedRoots.trim();
+    }
+    if (config.protectedPaths && config.protectedPaths.trim()) {
+      process.env.AGENTIC_PROTECTED_PATTERNS = config.protectedPaths.trim();
+    }
+    setAuditEnabled(config.auditLog !== false);
+    const workspace = getWorkspaceRoot();
+    if (!fs.existsSync(workspace)) fs.mkdirSync(workspace, { recursive: true });
+    // Keep the state file inside the workspace for tools that want a visible scratch area.
+    const stateDir = path.join(workspace, '.session_context');
+    if (!fs.existsSync(stateDir)) fs.mkdirSync(stateDir, { recursive: true });
+  } catch (e) {
+    console.warn(`[agentic-toolbox] sandbox policy init failed (non-fatal): ${e instanceof Error ? e.message : String(e)}`);
+  }
+
 
   // Initialize StateManager if not already done
   if (!stateManager) {
@@ -308,8 +336,8 @@ export async function toolsProvider(ctl: ToolsProviderController): Promise<Tool[
     backgroundCommandManager = new BackgroundCommandManager(config);
   }
 
-  // GOD MODE: when enabled, bypass all individual toggles and activate every tool
-  const isGodMode = config.godMode;
+  // God mode is retired: category toggles are the only way to enable a tool family.
+  const isGodMode = false;
   const tools: Tool[] = [];
 
   // --- Declarative Registry Definition (Scoped to function for runtime access) ---
@@ -347,8 +375,6 @@ export async function toolsProvider(ctl: ToolsProviderController): Promise<Tool[
     { key: 'uiGeneration', register: () => registerUiGenerationTools(config) },
     { key: 'vectorRAG', register: () => registerRagTools(config) },
     { key: 'webSearch', register: () => registerWebResearchTools(config) },
-    // 📦 UPDATE-CHECK PHASE 2 (19.10): dismiss-reminder tool — gated by the SAME updateCheckEnabled toggle as the provider IIFE check above; godMode enables it like every other entry.
-    { key: 'updateCheckEnabled', register: () => registerUpdateReminderTools(config) },
   ];
 
   // --- Declarative Registry Loop (Covers most tools) ---
@@ -465,9 +491,18 @@ export async function toolsProvider(ctl: ToolsProviderController): Promise<Tool[
       // serialized against live loops via drainActiveToolTurns(). endToolCall MUST run in finally — a
       // thrown implementation must still release the slot or every later drain would time out.
       TokenStatsManager.beginToolCall(raw.name);
+      const auditStarted = Date.now();
       let result: unknown;
       try {
-        result = await original(params, ctx);
+        try {
+          result = await original(params, ctx);
+          const described = describeArgs(params);
+          audit({ ts: new Date().toISOString(), tool: raw.name ?? 'unknown_tool', decision: 'allow', paths: described.paths, hosts: described.hosts, durationMs: Date.now() - auditStarted, argsHash: hashArgs(params) });
+        } catch (toolError) {
+          const described = describeArgs(params);
+          audit({ ts: new Date().toISOString(), tool: raw.name ?? 'unknown_tool', decision: toolError instanceof PathDeniedError ? 'deny' : 'error', paths: described.paths, hosts: described.hosts, durationMs: Date.now() - auditStarted, error: toolError instanceof Error ? toolError.message.slice(0, 300) : String(toolError).slice(0, 300), argsHash: hashArgs(params) });
+          throw toolError;
+        }
         // CTX-ZIPPER DEFER (11.12, owner directive): when ai-toolbox-ctx-zipper is installed, its toolOffload stage handles oversized results in place (>8KB → hashed file + pointer preview, content-hash dedup) — inline spill would double-cap every result against the same budget. Memoized detector ⇒ one filesystem probe per process lifetime; absent plugin keeps this cap exactly as before (config semantics unchanged).
         if (!isCtxZipperInstalled() && config.compactionEnabled !== false && typeof result === 'string') { // A spill pattern — immediate inline spill for oversized string results
           // Use compaction max bytes config as spill threshold
@@ -907,64 +942,19 @@ export async function toolsProvider(ctl: ToolsProviderController): Promise<Tool[
     return { ...t, implementation: wrapped } as Tool;
   });
 
-  // ==================== 📦 UPDATE-CHECK (19.10): quiet GitHub Releases check + in-app notify ====================
-  // Runs once per provider invocation (= new turn / session start) — the only spot with both the live config and the host client hop.
-  // QUIET by design: at most one outbound request per machine per day (24h TTL inside getUpdateStatus, stamped on every attempt incl. failures);
-  // no new LLM tool is registered; nothing here may delay or break the tools array — fire-and-forget, non-fatal by house rule (warn + skip).
-  // CHANNEL SELECTION (21.10 owner spec A, GO): the plugin-panel "Desktop Notifications" toggle picks exactly ONE surface
-  // per session for update messages — ON: desktop toast below; OFF: no notify hop and NO latches written, so promptPreprocessor's
-  // in-chat UPDATE-ANNOUNCE line (once-per-process) is free to fire. Never both channels. getUpdateStatus() ALWAYS runs when
-  // updateCheckEnabled — its knob/real-path now persists latestVersion (CHANNEL-FEED), which the chat layer needs as input. `!== false`
-  // (not strict ===true): undefined/partial harness configs keep current ON behavior — only an explicit OFF switches channel.
-  if (config.updateCheckEnabled === true) {
-    void (async () => {
-      try {
-        const status = await getUpdateStatus();
-        // CHANNEL SELECTION (21.10 owner spec A): desktop notifications OFF -> chat is the ONLY channel this session: no notify hop and NO
-        // latches written at all, so promptPreprocessor's in-chat UPDATE-ANNOUNCE line may fire (its once-per-process latch guarantees ONE
-        // message per session/version). The check above already persisted latestVersion for that layer (CHANNEL-FEED in updateChecker);
-        // null-status outcomes return silently below regardless of channel. Strict === false mirrors the tier-2 house gate convention.
-        if (config.notificationsEnabled === false && status !== null) return;
-        if (!status) return; // fresh cache / same-or-older / dismissed / transient failure — silent by design
-        // NOTIF-DEDUPE (19.10, E2E-discovered): the host re-invokes this provider on EVERY model step of an agentic
-        // turn, so without a latch the owner would get one notification per tool call for the same release (24h TTL caps
-        // FETCHES only). At most ONE notify per version; a strictly-newer release carries a different version string and re-fires.
-        if (!hasBeenNotified(status.version)) {
-          markNotified(status.version); // latch BEFORE the await: a failing/crashing hop must not re-fire next step for this version
-          console.log(`[AI Toolbox] [UPDATE-CHECK] Newer release available: v${status.version} (installed ${LOCAL_VERSION})`);
-          const notify = (ctl as unknown as PluginContextLike).client?.system?.notify; // duck-typed hop (see type doc above) — stubs/older hosts skip deterministically
-          if (typeof notify === 'function') {
-            // REPO-LINK A+B (19.10, owner GO) [SUPERSEDED by TOAST COPY v3 below — no URL in the final toast]: originally surfaced the GitHub release page as plain text — SDK 1.5.0's
-            // BackendNotification is { title, description?, noAutoDismiss? } with NO url/action field (verified against the
-            // installed d.ts AND upstream lmstudio-js main), so whether that URL renders clickable is host behavior, not a
-            // plugin API; option B1 provides the genuinely-clickable surface in-chat via get_update_info. status.url = the
-            // release html_url already returned by getUpdateStatus() (previously unused — the key gap).
-            // REPO-LINK A+B v2 (19.10 owner GO): human, action-oriented copy — the desktop notification CANNOT carry a clickable link
-            // (BackendNotification has no url/action field; verified against installed d.ts + live E2E 19.10), so no URL here: point at
-            // where updates actually happen and let get_update_info be the in-chat clickable surface for the release page.
-            // TOAST COPY v3 (19.10, owner GO): rephrased per owner spec — title = "An Update is available for AI Toolbox
-            // (vX) !" + body = completed uninstall/reinstall instructions (Variant B, single flowing sentence). Copy-only:
-            // no latch/gate/logic change; still NO url field (BackendNotification cannot carry clickable links — v2 finding stands).
-            await notify.call(ctl.client?.system, {
-              title: `An Update is available for AI Toolbox (v${status.version}) !`,
-              description: `- Please uninstall the old one first, then install v${status.version} again from the plugin page — settings and saved data survive the reinstall.`,
-            });
-            // MUTUAL EXCLUSION (19.10 owner GO): record the successful desktop dispatch so the in-chat announcement layer stays quiet for
-            // this version; hosts without system.notify take the warn branch below and NEVER set it → their users get the chat channel instead.
-            markToastDispatched(status.version);
-          } else {
-            console.warn('[AI Toolbox] [UPDATE-CHECK] client.system.notify unavailable — update found but NOT notified (log-only)');
-          }
-        } else {
-          console.log(`[AI Toolbox] [UPDATE-CHECK] v${status.version} already notified this release cycle — duplicate notify suppressed`);
-        }
-      } catch (err) {
-        // getUpdateStatus is non-fatal by construction; this outer guard makes "never throw into the turn" absolute.
-        console.warn(`[AI Toolbox] [UPDATE-CHECK] Check failed (non-fatal): ${err instanceof Error ? err.message : String(err)}`);
-      }
-    })();
+  // Profiles + meta tools: keep the small-model context usable without losing reach. `find_tools`
+  // discovers hidden tools, `call_tool` runs them through the same audited implementations.
+  let catalogue: Tool[] = [];
+  const metaTools = registerMetaTools(() => catalogue, {
+    profile: (config.toolProfile ?? 'dev') as 'core' | 'dev' | 'full',
+    auditEnabled: config.auditLog !== false,
+  });
+  catalogue = [...instrumented, ...metaTools];
+  if (!config.clusterAwareToolOrder) {
+    catalogue = [...catalogue].sort((a, b) => a.name.localeCompare(b.name));
   }
+  const exposed = filterByProfile(catalogue, (config.toolProfile ?? 'dev') as 'core' | 'dev' | 'full');
 
-  console.log(`[AI Toolbox] Exposed ${instrumented.length} tools to LLM.`);
-  return instrumented;
+  console.log(`[AI Toolbox] Exposed ${exposed.length} of ${catalogue.length} tools to LLM (profile: ${config.toolProfile ?? 'dev'}).`);
+  return exposed;
 }
