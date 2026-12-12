@@ -12,9 +12,9 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-/** Manifest identity of this plugin (src/manifest.json — keep in sync on rename/owner change). */
-const PLUGIN_OWNER = 'crunch3r';
-const PLUGIN_NAME = 'ai-toolbox';
+/** Manifest identity of this plugin (manifest.json — keep in sync on rename/owner change). */
+const PLUGIN_OWNER = 'bell-bylund';
+const PLUGIN_NAME = 'agentic-toolbox';
 
 let overrideDir: string | undefined;
 

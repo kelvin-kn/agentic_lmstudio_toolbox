@@ -11,6 +11,7 @@
 #   lmstudio-sandbox --online        # network allowed, toolbox SSRF guard still active
 #   lmstudio-sandbox --hub           # network for model/plugin downloads
 #   lmstudio-sandbox --doctor        # check the host, print the plan, run nothing
+#   lmstudio-sandbox --shell [args]  # run a shell inside the same cage (debug)
 #   lmstudio-sandbox --workspace DIR # override the workspace for this run
 #   lmstudio-sandbox -- <args>       # pass remaining args to lm-studio
 #
@@ -25,6 +26,7 @@ CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/agentic-lmstudio"
 CONFIG_FILE="${AGENTIC_SANDBOX_CONFIG:-$CONFIG_DIR/sandbox.conf}"
 PROFILE="offline"
 DOCTOR=0
+SHELL_MODE=0
 EXTRA_ARGS=()
 
 # Defaults; sandbox.conf may override them.
@@ -55,6 +57,7 @@ while [ $# -gt 0 ]; do
     --online)  PROFILE="online"; shift ;;
     --hub)     PROFILE="hub"; shift ;;
     --doctor)  DOCTOR=1; shift ;;
+    --shell)   SHELL_MODE=1; shift; EXTRA_ARGS=("$@"); break ;;
     --workspace)
       [ $# -ge 2 ] || { echo "--workspace needs a directory" >&2; exit 2; }
       WORKSPACE="$2"; shift 2 ;;
@@ -121,18 +124,25 @@ doctor >/dev/null || die "host check failed; run: lmstudio-sandbox --doctor"
 [ -x "$APP" ] || die "lm-studio not found at $APP (set LM_STUDIO_BIN)"
 
 # ── Cage ─────────────────────────────────────────────────────────────────────
+APP_DIR="$(cd -- "$(dirname -- "$APP")" && pwd -P)"
 ARGS=(
   --die-with-parent
   --new-session
   --unshare-all
   --hostname lmstudio-cage
   --proc /proc
-  --dev-bind /dev /dev
+  --dev /dev
   --ro-bind /sys /sys
   --ro-bind /usr /usr
   --ro-bind /etc /etc
-  --ro-bind /opt/LM-Studio /opt/LM-Studio
+  --ro-bind "$APP_DIR" "$APP_DIR"
 )
+
+# GPU nodes only: a full --dev-bind /dev would expose raw disks to the cage.
+for dev in /dev/nvidiactl /dev/nvidia0 /dev/nvidia-uvm /dev/nvidia-uvm-tools /dev/nvidia-modeset; do
+  [ -e "$dev" ] && ARGS+=(--dev-bind-try "$dev" "$dev")
+done
+[ -d /dev/dri ] && ARGS+=(--dev-bind-try /dev/dri /dev/dri)
 
 # lib and bin are symlinks on many distros; bind what exists.
 for d in /lib /lib64 /bin /sbin /run/udev; do
@@ -147,6 +157,17 @@ ARGS+=(--tmpfs /tmp)
 # keeps the desktop working; the toolbox still never asks for these sockets.
 if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -d "$XDG_RUNTIME_DIR" ]; then
   ARGS+=(--bind "$XDG_RUNTIME_DIR" "$XDG_RUNTIME_DIR")
+  # The runtime directory also holds agent sockets that must never be reachable from
+  # inside the cage: GPG, the keyring, systemd's private socket, portals and the
+  # accessibility bus. Mask them with empty tmpfs mounts.
+  for entry in gnupg keyring gcr doc gvfs gvfsd systemd at-spi pk-debconf-socket; do
+    path="$XDG_RUNTIME_DIR/$entry"
+    if [ -d "$path" ]; then
+      ARGS+=(--tmpfs "$path")
+    elif [ -e "$path" ]; then
+      ARGS+=(--ro-bind /dev/null "$path")
+    fi
+  done
 fi
 
 # Home is a tmpfs. Only explicitly listed entries are re-attached.
@@ -181,8 +202,18 @@ ARGS+=(--bind "$WORKSPACE" "$WORKSPACE")
 # Network profile.
 case "$PROFILE" in
   offline) NET_MODE="offline" ;;
-  online)  ARGS+=(--share-net); NET_MODE="online" ;;
-  hub)     ARGS+=(--share-net); NET_MODE="hub" ;;
+  online)
+    NET_MODE="online"
+    ARGS+=(--share-net)
+    # /etc/resolv.conf points at the resolved stub; /run is a tmpfs inside the cage,
+    # so re-attach just the resolver file (not resolved's control sockets).
+    [ -f /run/systemd/resolve/stub-resolv.conf ] && ARGS+=(--ro-bind /run/systemd/resolve/stub-resolv.conf /run/systemd/resolve/stub-resolv.conf)
+    ;;
+  hub)
+    NET_MODE="hub"
+    ARGS+=(--share-net)
+    [ -f /run/systemd/resolve/stub-resolv.conf ] && ARGS+=(--ro-bind /run/systemd/resolve/stub-resolv.conf /run/systemd/resolve/stub-resolv.conf)
+    ;;
   *) die "unknown profile: $PROFILE" ;;
 esac
 
@@ -214,4 +245,7 @@ for var in \
   [ -n "${!var:-}" ] && set_env "$var" "${!var}"
 done
 
+if [ "$SHELL_MODE" = "1" ]; then
+  exec bwrap "${ARGS[@]}" "${SHELL:-/bin/bash}" "${EXTRA_ARGS[@]}"
+fi
 exec bwrap "${ARGS[@]}" "$APP" --no-sandbox "${EXTRA_ARGS[@]}"
