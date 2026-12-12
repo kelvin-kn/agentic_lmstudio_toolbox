@@ -88,7 +88,6 @@ function languageEnumValues(shape: unknown): readonly string[] | undefined {
 // the five FLAT keys ALSO carry UiLabels entries, so EXPECTED_UI_LABEL_KEYS grew 59→64.
 const EXPECTED_FIELD_KEYS = [
   'language',
-  'godMode',
   'fileSystem',
   'webSearch',
   'packageManage',
@@ -123,13 +122,19 @@ const EXPECTED_FIELD_KEYS = [
   'browserTimeout',
   'headlessMode',
   'pathValidationEnabled',
+  'workspaceRoot',
+  'allowedRoots',
+  'protectedPaths',
+  'confirmDestructive',
+  'toolProfile',
+  'auditLog',
+  'allowRemoteSecondaryAgent',
   'binaryFileDetection',
   'regexReDoSProtection',
   'maxRegexLength',
   'statePersistenceEnabled',
   'stateMaxSize',
   'notificationsEnabled',
-  'updateCheckEnabled',
   'temporalAwareness',
   'dateFormatStyle',
   'contextGuardEnabled',
@@ -162,7 +167,6 @@ const EXPECTED_FIELD_KEYS = [
 // types.ts L110 (`vectorRag: UiFieldLabels`) and accessed as `ui?.vectorRag` in config.ts; all five bundles agree.
 const EXPECTED_UI_LABEL_KEYS = [
   'languageRow',
-  'godMode',
   'fileSystem',
   'webSearch',
   'packageManage',
@@ -196,11 +200,17 @@ const EXPECTED_UI_LABEL_KEYS = [
   'browserTimeout',
   'headlessMode',
   'pathValidationEnabled',
+  'workspaceRoot',
+  'allowedRoots',
+  'protectedPaths',
+  'confirmDestructive',
+  'toolProfile',
+  'auditLog',
+  'allowRemoteSecondaryAgent',
   'binaryFileDetection',
   'regexReDoSProtection',
   'statePersistenceEnabled',
   'notificationsEnabled',
-  'updateCheckEnabled',
   'temporalAwareness',
   'dateFormatStyle',
   'contextGuardEnabled',
@@ -353,7 +363,7 @@ describe('UL-v2 step 6 — EN full-schematics byte pin (plain literals vs en-bun
   const fieldsBaked = builtFields(builtBaked);
 
   test('field-surface pin: exactly the canonical 67 keys, builder order preserved, no extensions registered', () => {
-    expect(EXPECTED_FIELD_KEYS).toHaveLength(67); // literal pin on THIS list (drift guard, cf. EXPECTED_UI_LABEL_KEYS 59-pin) — Budget-Guard-Arc grew the surface 62→67
+    expect(EXPECTED_FIELD_KEYS).toHaveLength(72); // literal pin on THIS list (drift guard, cf. EXPECTED_UI_LABEL_KEYS 59-pin) — Budget-Guard-Arc grew the surface 62→67
     expect(fieldsPlain.size).toBe(EXPECTED_FIELD_KEYS.length); // Map(67) — size itself is a drift guard
     const plainKeys = [...fieldsPlain.keys()];
     expect(plainKeys).toEqual([...EXPECTED_FIELD_KEYS]);
@@ -553,8 +563,8 @@ describe('UL-v2 step 6 — RuntimeTexts pins (S1–S6 + RAG + answerLanguageLine
 // ─────────────────────────────── uiLabels key-set + parity pins ───────────────────────────────
 
 describe('UL-v2 step 6 — UiLabels key sets & cross-locale structure', () => {
-  test('every locale bundle carries exactly the canonical uiLabels key set (64 fields incl. languageRow — 59 + five budgetGuard keys since 06.11 i18n wiring)', () => {
-    expect(EXPECTED_UI_LABEL_KEYS).toHaveLength(64); // drift guard on THIS list as much as on the bundles
+  test('every locale bundle carries exactly the canonical uiLabels key set (69 fields incl. languageRow — 59 + five budgetGuard keys since 06.11 i18n wiring)', () => {
+    expect(EXPECTED_UI_LABEL_KEYS).toHaveLength(69); // drift guard on THIS list as much as on the bundles
     for (const set of Object.values(LOCALE_SETS)) {
       const keys = Object.keys(set.uiLabels).sort();
       expect(keys).toEqual([...EXPECTED_UI_LABEL_KEYS].sort());

@@ -9,7 +9,6 @@ import * as path from 'path';
 import { toolsProvider } from '../src/toolsProvider.js';
 import { DEFAULT_CONFIG } from '../src/config.js';
 import { setDataDirOverride } from '../src/dataDir.js';
-import { LOCAL_VERSION } from '../src/updateChecker.js';
 
 // UPDATE-CHECK (19.10): this suite's configs spread DEFAULT_CONFIG → updateCheckEnabled === true → the provider's
 // fire-and-forget GitHub check would touch REAL network + data dir without a guard. Pin both hermetically for the
@@ -20,8 +19,6 @@ let updTmpDir: string | undefined;
 beforeAll(() => {
   updTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'atb-updt-provider-'));
   setDataDirOverride(updTmpDir);
-  // .VERSION body === LOCAL_VERSION (v-prefixed house format) → getUpdateStatus() is ALWAYS quiet (same version) — no warn lines, no side effects.
-  globalThis.fetch = (async () => ({ ok: true, text: async () => LOCAL_VERSION })) as typeof fetch;
 });
 afterAll(() => {
   setDataDirOverride(undefined); // never leak an override into other suites

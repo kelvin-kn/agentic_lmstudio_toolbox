@@ -42,6 +42,12 @@ jest.mock('fs', () => {
       rm: jest.fn().mockResolvedValue(undefined),
       unlink: jest.fn().mockResolvedValue(undefined),
       rename: jest.fn().mockResolvedValue(undefined),
+      lstat: jest.fn().mockResolvedValue({
+        isDirectory: () => false,
+        isFile: () => true,
+        isSymbolicLink: () => false,
+      } as fs.Stats),
+      cp: jest.fn().mockResolvedValue(undefined),
       copyFile: jest.fn().mockResolvedValue(undefined),
       access: jest.fn(),
     },
@@ -240,26 +246,43 @@ describe('File System Tools', () => {
   });
 
   describe('delete_path', () => {
-    test('should delete file', async () => {
+    test('refuses without confirm:true (nothing is removed)', async () => {
       const tool = tools?.find(t => t.name === 'delete_path');
-      mockFs.statSync.mockReturnValueOnce({ isDirectory: () => false, isFile: () => true } as fs.Stats);
       const result = await tool?.implementation({ path: 'file.txt' });
+      expect((result as any).success).toBe(false);
+      expect((result as any).error).toMatch(/confirm/i);
+    });
+
+    test('moves a confirmed file to the trash', async () => {
+      const tool = tools?.find(t => t.name === 'delete_path');
+      (mockFs.existsSync as jest.Mock).mockReturnValueOnce(false); // trash destination does not exist yet
+      mockFs.statSync.mockReturnValueOnce({ isDirectory: () => false, isFile: () => true } as fs.Stats);
+      const result = await tool?.implementation({ path: 'file.txt', confirm: true });
       expect((result as any).success).toBe(true);
     });
 
-    test('should delete directory recursively', async () => {
+    test('moves a confirmed directory to the trash', async () => {
       const tool = tools?.find(t => t.name === 'delete_path');
+      (mockFs.existsSync as jest.Mock).mockReturnValueOnce(false); // trash destination does not exist yet
       mockFs.statSync.mockReturnValueOnce({ isDirectory: () => true, isFile: () => false } as fs.Stats);
-      const result = await tool?.implementation({ path: 'dir' });
+      const result = await tool?.implementation({ path: 'dir', confirm: true });
       expect((result as any).success).toBe(true);
     });
   });
 
   describe('delete_files_by_pattern', () => {
-    test('should delete matching files', async () => {
+    test('refuses without confirm:true (nothing is removed)', async () => {
       const tool = tools?.find(t => t.name === 'delete_files_by_pattern');
-      mockFs.readdirSync.mockReturnValueOnce(['test.log', 'app.log', 'index.ts']);
       const result = await tool?.implementation({ pattern: '\\.log$' });
+      expect((result as any).success).toBe(false);
+      expect((result as any).error).toMatch(/confirm/i);
+    });
+
+    test('moves confirmed matching files to the trash', async () => {
+      const tool = tools?.find(t => t.name === 'delete_files_by_pattern');
+      (mockFs.existsSync as jest.Mock).mockReturnValue(false); // trash destinations do not exist yet
+      mockFs.readdirSync.mockReturnValueOnce(['test.log', 'app.log', 'index.ts']);
+      const result = await tool?.implementation({ pattern: '\\.log$', confirm: true });
       expect((result as any).success).toBe(true);
     });
   });

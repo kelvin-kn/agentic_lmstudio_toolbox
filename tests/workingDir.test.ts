@@ -148,7 +148,7 @@ describe('Working Directory Manager', () => {
     test('should return plugin installation directory', () => {
       const root = getPluginRoot();
       expect(typeof root).toBe('string');
-      expect(root).toContain('ai_toolbox');
+      expect(root.toLowerCase()).toContain('toolbox');
     });
 
     test('should be consistent across calls', () => {

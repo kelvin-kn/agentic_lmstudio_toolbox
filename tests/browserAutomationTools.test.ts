@@ -6,7 +6,7 @@ import { registerBrowserTools, cleanupBrowserSession } from '../src/tools/browse
 import { DEFAULT_CONFIG } from '../src/config';
 
 // Mock puppeteer
-jest.mock('puppeteer', () => {
+jest.mock('puppeteer-core', () => {
   const mockPage = {
     goto: jest.fn().mockResolvedValue(undefined),
     evaluate: jest.fn().mockResolvedValue('page content'),

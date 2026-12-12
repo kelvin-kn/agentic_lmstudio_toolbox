@@ -50,9 +50,9 @@ describe('Security Edge Cases', () => {
       expect(validatePath('\\\\\\\\server\\\\share', '/safe/dir')).toBe(false);
     });
 
-    test('should handle path with null byte (treated as literal)', () => {
-      // Null bytes in paths are handled by the OS, not our validator
-      expect(validatePath('file.txt\0.jpg', '/safe/dir')).toBe(true);
+    test('should reject a path with a null byte', () => {
+      // Hardened: NUL bytes are refused outright instead of relying on OS behavior.
+      expect(validatePath('file.txt\0.jpg', '/safe/dir')).toBe(false);
     });
 
     test('should reject path with trailing dot', () => {

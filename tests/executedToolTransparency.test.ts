@@ -30,7 +30,6 @@ import * as path from 'path';
 import { toolsProvider } from '../src/toolsProvider.js';
 import { DEFAULT_CONFIG } from '../src/config.js';
 import { setDataDirOverride } from '../src/dataDir.js';
-import { LOCAL_VERSION } from '../src/updateChecker.js';
 
 import { TokenStatsManager } from '../src/tokenStatsManager.js';
 // NOTE: import the stub via './__mocks__/markdownPreviewTools.js' — jest.config.cjs maps THIS specifier and
@@ -56,8 +55,6 @@ let updTmpDir: string | undefined;
 beforeAll(() => {
   updTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'atb-updt-transparency-'));
   setDataDirOverride(updTmpDir);
-  // .VERSION body === LOCAL_VERSION (v-prefixed house format) → getUpdateStatus() is ALWAYS quiet (same version) — no warn lines, no side effects.
-  globalThis.fetch = (async () => ({ ok: true, text: async () => LOCAL_VERSION })) as typeof fetch;
 });
 afterAll(() => {
   setDataDirOverride(undefined); // never leak an override into other suites
