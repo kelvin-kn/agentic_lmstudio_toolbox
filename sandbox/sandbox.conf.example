@@ -1,0 +1,25 @@
+# lmstudio-sandbox configuration (shell syntax; sourced by the launcher).
+# Copy to ~/.config/agentic-lmstudio/sandbox.conf and edit.
+
+# The only tree the model may read and write. The launcher binds it read-write and the
+# toolbox path jail treats it as the workspace root.
+WORKSPACE="$HOME/AI-Workspace"
+
+# Extra read-write roots, separated by ':'. They must also be allowed in the plugin settings
+# (Attached Roots). Example:
+# ALLOWED_ROOTS="$HOME/Projects:$HOME/Repos"
+
+# External model drive bound read-only so symlinks under ~/.lmstudio/models resolve.
+# Leave empty if models are on the internal disk.
+MODEL_DRIVES="/media/$USER/Gekko1"
+
+# State directories re-attached inside the cage. The defaults cover a normal LM Studio
+# install; override only if you moved the app data elsewhere.
+# BIND_HOME_ENTRIES=(
+#   ".lmstudio"
+#   ".config/LM Studio"
+#   ".config/LM-Studio"
+#   ".cache/lm-studio"
+#   ".cache/LM-Studio"
+#   ".local/share/LM Studio"
+# )

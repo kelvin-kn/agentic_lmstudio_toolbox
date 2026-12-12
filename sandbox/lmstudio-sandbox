@@ -1,0 +1,217 @@
+#!/usr/bin/env bash
+# lmstudio-sandbox — run LM Studio inside a bubblewrap cage.
+#
+# The cage is the outer boundary. The hardened toolbox inside it is the inner boundary
+# (path jail, SSRF guard, audit ledger, trash instead of rm). Either layer alone is not
+# enough: a prompt-injected model can call any tool that exists, and a bug in the plugin
+# must not become a bug in your home directory.
+#
+# Usage:
+#   lmstudio-sandbox                 # offline (default): no network at all
+#   lmstudio-sandbox --online        # network allowed, toolbox SSRF guard still active
+#   lmstudio-sandbox --hub           # network for model/plugin downloads
+#   lmstudio-sandbox --doctor        # check the host, print the plan, run nothing
+#   lmstudio-sandbox --workspace DIR # override the workspace for this run
+#   lmstudio-sandbox -- <args>       # pass remaining args to lm-studio
+#
+# Configuration: ~/.config/agentic-lmstudio/sandbox.conf (shell syntax, optional).
+# See sandbox.conf.example next to this script.
+
+set -euo pipefail
+
+HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+APP="${LM_STUDIO_BIN:-/opt/LM-Studio/lm-studio}"
+CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/agentic-lmstudio"
+CONFIG_FILE="${AGENTIC_SANDBOX_CONFIG:-$CONFIG_DIR/sandbox.conf}"
+PROFILE="offline"
+DOCTOR=0
+EXTRA_ARGS=()
+
+# Defaults; sandbox.conf may override them.
+WORKSPACE="${AGENTIC_WORKSPACE_ROOT:-$HOME/AI-Workspace}"
+ALLOWED_ROOTS="${AGENTIC_ALLOWED_ROOTS:-}"
+MODEL_DRIVES="${AGENTIC_MODEL_DRIVES:-/media/$USER/Gekko1}"
+BIND_HOME_ENTRIES=(
+  ".lmstudio"
+  ".config/LM Studio"
+  ".config/LM-Studio"
+  ".cache/lm-studio"
+  ".cache/LM-Studio"
+  ".local/share/LM Studio"
+)
+
+if [ -f "$CONFIG_FILE" ]; then
+  # shellcheck disable=SC1090
+  . "$CONFIG_FILE"
+fi
+
+usage() {
+  sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --offline) PROFILE="offline"; shift ;;
+    --online)  PROFILE="online"; shift ;;
+    --hub)     PROFILE="hub"; shift ;;
+    --doctor)  DOCTOR=1; shift ;;
+    --workspace)
+      [ $# -ge 2 ] || { echo "--workspace needs a directory" >&2; exit 2; }
+      WORKSPACE="$2"; shift 2 ;;
+    -h|--help) usage; exit 0 ;;
+    --) shift; EXTRA_ARGS=("$@"); break ;;
+    *) EXTRA_ARGS+=("$1"); shift ;;
+  esac
+done
+
+WORKSPACE="${WORKSPACE/#\~/$HOME}"
+[ -d "$WORKSPACE" ] || mkdir -p "$WORKSPACE"
+WORKSPACE="$(cd -- "$WORKSPACE" && pwd -P)"
+
+die() { echo "lmstudio-sandbox: $*" >&2; exit 1; }
+
+# ── Doctor ───────────────────────────────────────────────────────────────────
+doctor() {
+  local ok=0
+  echo "LM Studio sandbox doctor"
+  echo "  profile        : $PROFILE"
+  echo "  lm-studio      : $APP"
+  echo "  workspace      : $WORKSPACE"
+  echo "  config         : $CONFIG_FILE$([ -f "$CONFIG_FILE" ] && echo ' (loaded)' || echo ' (absent)')"
+
+  if [ -x "$APP" ]; then echo "  [ok] lm-studio is executable"; else echo "  [!!] lm-studio not found at $APP"; ok=1; fi
+  if command -v bwrap >/dev/null 2>&1; then echo "  [ok] bwrap $(bwrap --version)"; else echo "  [!!] bwrap missing (install bubblewrap)"; ok=1; fi
+
+  local userns
+  userns="$(sysctl -n kernel.unprivileged_userns_clone 2>/dev/null || echo 1)"
+  if [ "$userns" = "1" ]; then echo "  [ok] unprivileged user namespaces enabled"; else echo "  [!!] unprivileged user namespaces disabled"; ok=1; fi
+
+  if [ -d "$HOME/.lmstudio" ]; then echo "  [ok] LM Studio state present"; else echo "  [!!] $HOME/.lmstudio missing"; ok=1; fi
+
+  local dev
+  for dev in /dev/nvidiactl /dev/nvidia0 /dev/nvidia-uvm /dev/dri; do
+    if [ -e "$dev" ]; then echo "  [ok] GPU device $dev"; fi
+  done
+
+  if [ -n "$MODEL_DRIVES" ] && [ -d "$MODEL_DRIVES" ]; then
+    echo "  [ok] external model drive $MODEL_DRIVES (read-only)"
+  elif [ -n "$MODEL_DRIVES" ]; then
+    echo "  [--] external model drive $MODEL_DRIVES absent (symlinked models will dangle)"
+  fi
+
+  local entry
+  for entry in "${BIND_HOME_ENTRIES[@]}"; do
+    [ -e "$HOME/$entry" ] && echo "  [ok] bind $entry"
+  done
+
+  if [ "$PROFILE" = "offline" ]; then
+    echo "  net            : none (--unshare-net)"
+  else
+    echo "  net            : shared; toolbox SSRF guard blocks loopback/private targets"
+  fi
+  return "$ok"
+}
+
+if [ "$DOCTOR" = "1" ]; then
+  doctor
+  exit $?
+fi
+
+doctor >/dev/null || die "host check failed; run: lmstudio-sandbox --doctor"
+[ -x "$APP" ] || die "lm-studio not found at $APP (set LM_STUDIO_BIN)"
+
+# ── Cage ─────────────────────────────────────────────────────────────────────
+ARGS=(
+  --die-with-parent
+  --new-session
+  --unshare-all
+  --hostname lmstudio-cage
+  --proc /proc
+  --dev-bind /dev /dev
+  --ro-bind /sys /sys
+  --ro-bind /usr /usr
+  --ro-bind /etc /etc
+  --ro-bind /opt/LM-Studio /opt/LM-Studio
+)
+
+# lib and bin are symlinks on many distros; bind what exists.
+for d in /lib /lib64 /bin /sbin /run/udev; do
+  [ -e "$d" ] && ARGS+=(--ro-bind "$d" "$d")
+done
+
+# A private /tmp, plus the X11 socket when XWayland is in use.
+ARGS+=(--tmpfs /tmp)
+[ -d /tmp/.X11-unix ] && ARGS+=(--ro-bind /tmp/.X11-unix /tmp/.X11-unix)
+
+# Session bus, Wayland and PulseAudio live under XDG_RUNTIME_DIR. Binding the directory
+# keeps the desktop working; the toolbox still never asks for these sockets.
+if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -d "$XDG_RUNTIME_DIR" ]; then
+  ARGS+=(--bind "$XDG_RUNTIME_DIR" "$XDG_RUNTIME_DIR")
+fi
+
+# Home is a tmpfs. Only explicitly listed entries are re-attached.
+ARGS+=(--tmpfs /home --dir "$HOME")
+for entry in "${BIND_HOME_ENTRIES[@]}"; do
+  [ -e "$HOME/$entry" ] && ARGS+=(--bind "$HOME/$entry" "$HOME/$entry")
+done
+
+# User extras: extra workspace roots (read-write) and external model drives (read-only,
+# only so the symlinks under ~/.lmstudio/models resolve).
+if [ -n "$ALLOWED_ROOTS" ]; then
+  while IFS= read -r root; do
+    [ -z "$root" ] && continue
+    root="${root/#\~/$HOME}"
+    [ -d "$root" ] || continue
+    ARGS+=(--bind "$root" "$root")
+  done <<< "$(printf '%s\n' "$ALLOWED_ROOTS" | tr ':' '\n')"
+fi
+
+if [ -n "$MODEL_DRIVES" ] && [ -d "$MODEL_DRIVES" ]; then
+  ARGS+=(--ro-bind "$MODEL_DRIVES" "$MODEL_DRIVES")
+fi
+
+# Real model paths may be reached through symlinks that resolve outside the drive root;
+# bind the parent mount too when it is a plain directory under /media or /mnt.
+if [ -d "/media/$USER" ] && [ "$MODEL_DRIVES" != "/media/$USER" ]; then
+  ARGS+=(--ro-bind "/media/$USER" "/media/$USER")
+fi
+
+ARGS+=(--bind "$WORKSPACE" "$WORKSPACE")
+
+# Network profile.
+case "$PROFILE" in
+  offline) NET_MODE="offline" ;;
+  online)  ARGS+=(--share-net); NET_MODE="online" ;;
+  hub)     ARGS+=(--share-net); NET_MODE="hub" ;;
+  *) die "unknown profile: $PROFILE" ;;
+esac
+
+# ── Environment ──────────────────────────────────────────────────────────────
+# Curated environment: no SSH agent, no cloud tokens, no proxy variables that would
+# silently route traffic. Anything sensitive simply does not exist inside the cage.
+ARGS+=(--clearenv)
+set_env() { ARGS+=(--setenv "$1" "$2"); }
+
+set_env HOME "$HOME"
+set_env USER "${USER:-$(id -un)}"
+set_env LOGNAME "${LOGNAME:-${USER:-$(id -un)}}"
+set_env SHELL "${SHELL:-/bin/bash}"
+set_env PATH "/usr/local/bin:/usr/bin:/bin:$HOME/.lmstudio/bin"
+set_env TMPDIR "/tmp"
+set_env AGENTIC_WORKSPACE_ROOT "$WORKSPACE"
+set_env AGENTIC_ALLOWED_ROOTS "$ALLOWED_ROOTS"
+set_env AGENTIC_NET_MODE "$NET_MODE"
+set_env AGENTIC_SANDBOX "bwrap"
+
+for var in \
+  LANG LANGUAGE LC_ALL LC_CTYPE LC_MESSAGES \
+  DISPLAY WAYLAND_DISPLAY XDG_RUNTIME_DIR XDG_SESSION_TYPE XDG_CURRENT_DESKTOP \
+  XDG_SESSION_DESKTOP XDG_DATA_DIRS XDG_CONFIG_DIRS XAUTHORITY PULSE_SERVER \
+  DBUS_SESSION_BUS_ADDRESS \
+  __GLX_VENDOR_LIBRARY_NAME __NV_PRIME_RENDER_OFFLOAD __VK_LAYER_NV_optimus \
+  LIBVA_DRIVER_NAME NVD_BACKEND CUDA_VISIBLE_DEVICES \
+  ELECTRON_OZONE_PLATFORM_HINT GDK_BACKEND QT_QPA_PLATFORM; do
+  [ -n "${!var:-}" ] && set_env "$var" "${!var}"
+done
+
+exec bwrap "${ARGS[@]}" "$APP" --no-sandbox "${EXTRA_ARGS[@]}"
