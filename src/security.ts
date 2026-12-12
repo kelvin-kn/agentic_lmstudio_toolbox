@@ -5,33 +5,25 @@
 import type { PluginConfig} from './config';
 import { DEFAULT_CONFIG } from './config';
 // ✅ FIX: Use proper ESM imports instead of require() to maintain module boundary
-import { getWorkingDir } from './workingDir';
+import { getAllowedBases, getWorkingDir } from './workingDir';
+import { tryResolveInRoots } from './sandbox/paths';
 
 /**
- * Validate file path to prevent directory traversal attacks.
- * Checks for: path traversal (../), UNC paths, empty inputs.
+ * Validate file path to prevent directory traversal attacks and escapes.
+ *
+ * This is now a thin boolean wrapper around the single containment implementation in
+ * `src/sandbox/paths.ts` (realpath-aware, root-based, protected-pattern aware). Keeping one
+ * implementation avoids the old drift where `validatePath` only blocked literal `../`.
  */
 export function validatePath(userPath: string, basePath: string): boolean {
-  // Reject empty inputs
   if (!userPath || !basePath) {
     return false;
   }
-
-  // Reject path traversal patterns (../ or ..\)
-  const normalizedPath = userPath.replace(/\\/g, '/');
-  if (normalizedPath.startsWith('../') || 
-      normalizedPath === '..' ||
-      normalizedPath.includes('/../')) {
-    return false;
-  }
-
-  // Reject UNC paths (Windows network shares: \\server\share)
-  if (userPath.startsWith('\\\\') || userPath.startsWith('//')) {
-    return false;
-  }
-
-  // Path passed basic security checks
-  return true;
+  return tryResolveInRoots(userPath, {
+    baseDir: basePath,
+    allowedRoots: getAllowedBases(),
+    allowRootItself: true,
+  }).ok;
 }
 
 /**

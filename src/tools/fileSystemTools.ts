@@ -27,6 +27,7 @@ import {
 import { runRipgrepEngine } from '../utils/ripgrepEngine.js';
 import { createGrepGuard, FIND_REPLACE_ALL_MAX_RUN_MS, GREP_FILES_MAX_RUN_MS } from '../utils/grepGuard.js';
 import { getWorkingDir, setWorkingDir, resolvePath } from '../workingDir.js';
+import { moveToTrash } from '../sandbox/trash.js';
 import { evaluatePreCallCost, buildBudgetAdvisory, resolveAdvisoryThresholdPct } from '../budgetGuard.js'; // Budget-Guard-Arc M1 (05.11)
 import {
   levenshteinSimilarity,
@@ -69,8 +70,8 @@ interface DeleteLinesInFileParams { file_name: string; start_line: number; end_l
 interface MakeDirectoryParams { directory_name: string; }
 interface MoveFileParams { source: string; destination: string; }
 interface CopyFileParams { source: string; destination: string; }
-interface DeletePathParams { path: string; }
-interface DeleteFilesByPatternParams { pattern: string; }
+interface DeletePathParams { path: string; confirm?: boolean; }
+interface DeleteFilesByPatternParams { pattern: string; confirm?: boolean; }
 interface FindFilesParams { pattern: string; max_depth?: number; }
 interface FuzzyFindLocalFilesParams { query: string; path?: string; max_results?: number; }
 interface GetFileMetadataParams { path: string; }
@@ -1601,60 +1602,62 @@ EXAMPLE:
     },
   }));
 
-  // delete_path tool — ASYNC stat + unlink/rm
+  // delete_path tool — intentional, two-step, and non-destructive: the target is moved to
+  // <workspace>/.trash/<timestamp>/ instead of being rm -rf'd. Requires confirm:true.
   tools.push(tool({
     name: 'delete_path',
-    description: 'Delete a file or directory in the current working directory. Be careful!',
+    description: 'Move a file or directory to the workspace trash (.trash/<timestamp>/). Requires confirm:true. Nothing is permanently deleted and symlinks are moved, never followed.',
     parameters: {
-      path: z.string().describe('The path to delete'),
+      path: z.string().describe('The path to delete (moved to .trash)'),
+      confirm: z.boolean().optional().describe('Must be true to perform the move'),
     },
-    implementation: async ({ path: filePath }: DeletePathParams) => { // C5 FIX: typed params
+    implementation: async ({ path: filePath, confirm }: DeletePathParams) => {
       try {
+        if (config.confirmDestructive !== false && confirm !== true) {
+          return { success: false, error: `Refusing to delete '${filePath}': pass confirm:true after checking the path. Destructive operations move to .trash.` };
+        }
         if (!validatePath(filePath, getWorkingDir())) {
           return { success: false, error: 'Invalid path' };
         }
         const fullPath = resolvePath(filePath);
-        
-        // Check if it's a directory — ASYNC stat
-        const stats = await fs.stat(fullPath);  // ASYNC
-        if (stats.isDirectory()) {
-          await fs.rm(fullPath, { recursive: true });  // ASYNC rm
-        } else {
-          await fs.unlink(fullPath);  // ASYNC unlink
-        }
-        return { success: true, data: { deleted: fullPath } }; // ✅ FULL PATH
+        const trashed = await moveToTrash(fullPath);
+        return { success: true, data: { deleted: fullPath, movedTo: trashed, recoverable: true } };
       } catch (error) {
         return handleError(error);
       }
     },
   }));
 
-  // delete_files_by_pattern tool — ASYNC readdir + unlink
+  // delete_files_by_pattern tool — moves matching files to the trash; never unlinks in place.
   tools.push(tool({
     name: 'delete_files_by_pattern',
-    description: 'Delete multiple files in the current directory that match a regex pattern.',
+    description: 'Move files in the current directory whose names match a regex to the workspace trash. Requires confirm:true.',
     parameters: {
       pattern: z.string().describe('Regex pattern to match filenames'),
+      confirm: z.boolean().optional().describe('Must be true to perform the move'),
     },
-    implementation: async ({ pattern }: DeleteFilesByPatternParams) => { // C5 FIX: typed params
+    implementation: async ({ pattern, confirm }: DeleteFilesByPatternParams) => {
       try {
+        if (config.confirmDestructive !== false && confirm !== true) {
+          return { success: false, error: `Refusing to delete files matching '${pattern}': pass confirm:true. Matches are moved to .trash.` };
+        }
         if (config.regexReDoSProtection && !isSafeRegex(pattern)) {
           return { success: false, error: 'Unsafe regex pattern detected' };
         }
         
         const regex = new RegExp(pattern);
-        const files = await fs.readdir(getWorkingDir());  // ASYNC
-        const deletedFiles: string[] = [];
+        const files = await fs.readdir(getWorkingDir(), { withFileTypes: true });
+        const deletedFiles: Array<{ from: string; to: string }> = [];
         
-        for (const file of files) {
-          if (regex.test(file)) {
-            const fullPath = resolvePath(file);
-            await fs.unlink(fullPath);  // ASYNC unlink
-            deletedFiles.push(fullPath); // ✅ FULL PATH
-          }
+        for (const entry of files) {
+          if (!entry.isFile() && !entry.isSymbolicLink()) continue; // directories need delete_path
+          if (!regex.test(entry.name)) continue;
+          const fullPath = resolvePath(entry.name);
+          const trashed = await moveToTrash(fullPath);
+          deletedFiles.push({ from: fullPath, to: trashed });
         }
         
-        return { success: true, data: { deletedCount: deletedFiles.length, deletedFiles } };
+        return { success: true, data: { deletedCount: deletedFiles.length, deletedFiles, recoverable: true } };
       } catch (error) {
         return handleError(error);
       }

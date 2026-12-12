@@ -3,6 +3,7 @@ import { tool } from '@lmstudio/sdk';
 import { z } from 'zod';
 import * as fs from 'fs';
 import * as path from 'path';
+import * as os from 'os';
 import { spawn } from 'child_process';
 import type { PluginConfig } from '../config.js';
 import { sanitizePowerShellScript, sanitizeCommand } from '../security.js';
@@ -31,6 +32,22 @@ export function resolveShellExe(): string {
 /** Test hook: reset the per-process shell resolution cache so suites can re-resolve under mocked env/fs. */
 export function resetShellResolveCacheForTests(): void {
   cachedShellExe = null;
+}
+
+
+/** Resolve the bundled Deno binary (LM Studio ships one) or fall back to PATH. */
+function resolveDenoExe(): string {
+  const candidates = [
+    process.env.AGENTIC_DENO,
+    path.join(os.homedir(), '.lmstudio', '.internal', 'utils', 'deno'),
+    'deno',
+  ].filter((c): c is string => !!c);
+  for (const candidate of candidates) {
+    try {
+      if (candidate === 'deno' || fs.statSync(candidate).isFile()) return candidate;
+    } catch { /* keep probing */ }
+  }
+  return 'deno';
 }
 
 // ==================== Shared Spawn Helper ====================
@@ -251,7 +268,7 @@ export function registerExecutionTools(_config: PluginConfig): Tool[] {
   // S5 FIX: Enhanced dangerous pattern detection to prevent eval/require bypasses
   tools.push(tool({
     name: 'run_javascript',
-    description: 'Run JavaScript code snippet using Node.js (sandboxed). No external module imports allowed. Standard library only.',
+    description: 'Run JavaScript in a locked-down Deno sandbox: workspace-only read/write, no network, no environment variables, no subprocesses and no FFI.',
     parameters: {
       javascript: z.string().describe('The JavaScript code to execute'),
       timeout_seconds: z.number().min(0.1).max(60).optional().default(5).describe('Timeout in seconds (max 60)'),
@@ -290,52 +307,21 @@ export function registerExecutionTools(_config: PluginConfig): Tool[] {
         }
 
         const timeoutMs = ((timeout_seconds || 5) * 1000);
-        
-        // Try multiple Node.js executables in order of reliability for cross-platform support
-        // npx (if available) → node → shell-based detection
-        let result: SpawnResult | null = null;
-        const candidates = ['npx', 'node'];
-        let fallbackUsed = false;
-        
-        for (const exe of candidates) {
-          if (ctx?.signal?.aborted) break; // 04.10 ABORT-CONTRACT: stop probing — an aborted spawn is NOT "exe not found"
-          try {
-            result = await safeSpawn(exe, ['-e', javascript], timeoutMs, undefined, false, ctx?.signal);
-            const errLower = (result.error || '').toLowerCase();
-            if (!errLower.includes('not found') && !errLower.includes("doesn't exist") && !errLower.includes('enoent')) {
-              break; // Found a working Node.js executable
-            }
-          } catch { /* continue to next candidate */ }
-        }
 
-        // Final fallback: use shell to find node via PATH/where/node -v
-        if (result?.aborted) return abortedEnvelope('Aborted by a host cancel mid-run — the child process was terminated before completion.', { provenance: 'run_javascript' }); // 04.10 ABORT-CONTRACT
+        // Deno is the execution sandbox: no network, no env, no subprocess spawn, no FFI, and
+        // read/write limited to the current workspace. The binary ships with LM Studio.
+        const deno = resolveDenoExe();
+        const denoArgs = [
+          'run', '--quiet', '--no-prompt', '--no-config', '--no-npm',
+          '--allow-read=.', '--allow-write=.',
+          '--deny-net', '--deny-env', '--deny-sys', '--deny-run', '--deny-ffi',
+          '-',
+        ];
+        const result: SpawnResult | null = await safeSpawn(deno, denoArgs, timeoutMs, javascript, false, ctx?.signal);
 
-        const jsErrLower = result?.error?.toLowerCase() || '';
-        if (jsErrLower.includes('not found') || jsErrLower.includes('enoent')) {
-          fallbackUsed = true;
-          const isWindows = process.platform === 'win32';
-          const whichCmd = isWindows ? 'where node' : 'which node';
-          if (ctx?.signal?.aborted) return abortedEnvelope('Aborted by a host cancel mid-run — the child process was terminated before completion.', { provenance: 'run_javascript' }); // 04.10 ABORT-CONTRACT
-          result = await safeSpawn(isWindows ? 'cmd.exe' : 'sh', 
-            [isWindows ? '/c' : '-c', `${whichCmd} 2>nul | head -1`], timeoutMs, undefined, false, ctx?.signal); // 04.10 ABORT-CONTRACT
-          
-          if (result.success && result.data?.stdout) {
-            const nodePath = result.data.stdout.trim().split('\n')[0];
-            if (ctx?.signal?.aborted) return abortedEnvelope('Aborted by a host cancel mid-run — the child process was terminated before completion.', { provenance: 'run_javascript' }); // 04.10 ABORT-CONTRACT
-            result = await safeSpawn(nodePath, ['-e', javascript], timeoutMs, undefined, false, ctx?.signal); // 04.10 ABORT-CONTRACT
-          } else {
-            // Try 'node.cmd' as last resort on Windows
-            if (isWindows) {
-              fallbackUsed = true;
-              result = await safeSpawn('cmd.exe', ['/c', `node -e "${javascript.replace(/"/g, '\\\"')}"`], timeoutMs, undefined, false, ctx?.signal); // 04.10 ABORT-CONTRACT;
-            }
-          }
-        }
-
+        if (result?.aborted) return abortedEnvelope('Aborted by a host cancel mid-run — the child process was terminated before completion.', { provenance: 'run_javascript' });
         if (!result || !result.success) {
-          if (result?.aborted) return abortedEnvelope('Aborted by a host cancel mid-run — the child process was terminated before completion.', { provenance: 'run_javascript' }); // 04.10 ABORT-CONTRACT
-          const msg = result?.error || 'Node.js executable not found in PATH. Install Node.js or add it to your system PATH.';
+          const msg = result?.error || 'Deno executable not found. Set AGENTIC_DENO or install Deno.';
           return { success: false, error: msg };
         }
 
@@ -343,17 +329,13 @@ export function registerExecutionTools(_config: PluginConfig): Tool[] {
           return { success: false, error: result.data.stderr };
         }
 
-        // Determine confidence based on whether fallback was used
-        const confidence: Confidence = fallbackUsed ? 'AMBIGUOUS' : 'EXTRACTED';
-        
-        return { 
-          success: true, 
-          data: { 
+        return {
+          success: true,
+          data: {
             output: result.data?.stdout || '',
-            confidence,
+            confidence: 'EXTRACTED' as Confidence,
             provenance: 'run_javascript',
-            note: fallbackUsed ? 'Fallback path used for Node.js detection — lower confidence' : undefined,
-          } 
+          },
         };
       } catch (error) {
         return handleError(error);

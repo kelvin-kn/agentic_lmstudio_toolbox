@@ -4,6 +4,7 @@
  */
 
 import * as fs from 'fs/promises';
+import { safeFetch } from './sandbox/network.js';
 import * as path from 'path';
 
 // ==================== Levenshtein Distance with Early Exit ====================
@@ -334,7 +335,7 @@ export async function fetchWithCache(
     }
   }
 
-  const response = await fetch(url, options);
+  const response = await safeFetch(url, options);
   
   // Cache successful responses (GET only)
   if (response.ok && options?.method !== 'POST') {

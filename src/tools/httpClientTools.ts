@@ -1,6 +1,7 @@
 import type { Tool } from '@lmstudio/sdk';
 import { tool } from '@lmstudio/sdk';
 import { z } from 'zod';
+import { safeFetch } from '../sandbox/network.js';
 import type { PluginConfig } from '../config.js';
 import { readBoundedText } from '../performanceUtils.js';
 
@@ -127,7 +128,7 @@ async function httpRequest({ method, url, headers = {}, body }: HttpRequestParam
     const timeoutId = setTimeout(() => controller.abort(), 30000); // 30s timeout (unchanged)
 
     try {
-      const response = await fetch(url, { ...options, signal: controller.signal });
+      const response = await safeFetch(url, { ...options, signal: controller.signal });
       clearTimeout(timeoutId);
 
       // Parse response based on content type
@@ -190,7 +191,7 @@ async function httpGetJson({ url, headers = {} }: HttpGetJsonParams, hostSignal?
     const timeoutId = setTimeout(() => controller.abort(), 30000); // 30s timeout (unchanged)
 
     try {
-      const response = await fetch(url, {
+      const response = await safeFetch(url, {
         method: 'GET',
         headers: {
           'User-Agent': 'AI-Toolbox/1.0',
@@ -259,7 +260,7 @@ async function httpPostJson({ url, data, headers = {} }: HttpPostJsonParams, hos
     const timeoutId = setTimeout(() => controller.abort(), 30000); // 30s timeout (unchanged)
 
     try {
-      const response = await fetch(url, {
+      const response = await safeFetch(url, {
         method: 'POST',
         headers: {
           'User-Agent': 'AI-Toolbox/1.0',

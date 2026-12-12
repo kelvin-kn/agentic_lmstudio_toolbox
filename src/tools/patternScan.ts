@@ -304,7 +304,7 @@ export async function patternScan(options: PatternScanOptions): Promise<PatternS
   try {
     const st = await fs.stat(rootAbs);
     if (st.isFile()) {
-      targets = [{ abs: rootAbs, rel: path.relative(process.cwd(), rootAbs).split(path.sep).join('/') || path.basename(rootAbs) }];
+      targets = [{ abs: rootAbs, rel: path.basename(rootAbs) }]; // single-file root: report the file name, never a host path
     } else if (st.isDirectory()) {
       const maxDepth = Math.max(1, Math.floor(options.maxDepth ?? SCAN_DEFAULTS.maxDepth));
       // WALK-ABORT (28.09): forward the shared guard signal so the BFS itself stops at the 3 s deadline / host cancel

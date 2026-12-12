@@ -10,6 +10,7 @@ import * as fs from 'fs';
 import * as os from 'os'; // 🔹 FIX #31 (12.09): jest-guarded temp state file location
 import { decode } from '@msgpack/msgpack';
 import { getDataDir } from './dataDir.js'; // 🔹 REG-MOVE (12.09): persistent data dir for the project registry
+import { getWorkspaceRoot, resolveInRoots, tryResolveInRoots } from './sandbox/paths.js';
 
 // Base directory: plugin root (where package.json lives)
 const BASE_DIR = path.join(__dirname, '..');
@@ -250,33 +251,61 @@ function saveState(state: { workingDir?: string }): void {
 // Mutable working directory — resolved on each call with priority: persisted > process.cwd() > BASE_DIR
 let cachedWorkingDir: string | null = null;
 
+function policyRoots(): string[] {
+  const roots = [BASE_DIR, getDataDir(), getWorkspaceRoot()];
+  // Test harnesses legitimately use mkdtemp() outside the workspace. Production never does.
+  if (process.env.JEST_WORKER_ID) roots.push(os.tmpdir(), process.cwd());
+  return roots;
+}
+
+function isAllowedWorkingDir(candidate: string): boolean {
+  return tryResolveInRoots(candidate, {
+    baseDir: BASE_DIR,
+    allowedRoots: policyRoots(),
+    allowRootItself: true,
+    allowProtected: true,
+  }).ok;
+}
+
 function resolveWorkingDir(): string {
   // Check cache first (avoids repeated disk reads)
   if (cachedWorkingDir !== null) return cachedWorkingDir;
-  
-  // Priority 1: Persisted state file — BUT only if it still exists
+
+  // Priority 1: Persisted state file — only if it exists AND is inside an allowed root.
   try {
     const persistedState = loadState();
     if (persistedState.workingDir && fs.existsSync(persistedState.workingDir)) {
-      cachedWorkingDir = path.resolve(persistedState.workingDir);
-      debugLog(`[WorkingDir] Resolved from state file: ${cachedWorkingDir}`);
-      return cachedWorkingDir;
+      if (isAllowedWorkingDir(persistedState.workingDir)) {
+        cachedWorkingDir = path.resolve(persistedState.workingDir);
+        debugLog(`[WorkingDir] Resolved from state file: ${cachedWorkingDir}`);
+        return cachedWorkingDir;
+      }
+      console.log(`[WorkingDir] WARNING: Persisted working dir escapes the allowed roots — ignoring.`);
+      saveState({ workingDir: undefined });
     } else if (persistedState.workingDir && !fs.existsSync(persistedState.workingDir)) {
       // FIX: Persisted path no longer exists — clear stale state and fall through
       console.log(`[WorkingDir] WARNING: Persisted working dir '${persistedState.workingDir}' no longer exists. Clearing stale state.`);
       saveState({ workingDir: undefined });
     }
   } catch {} // Ignore errors
-  
-  // Priority 2: Actual process working directory (handles LM Studio sandbox changes)
+
+  // Priority 2: workspace root — the only user tree writable inside the sandbox.
+  const workspace = getWorkspaceRoot();
+  if (fs.existsSync(workspace)) {
+    debugLog(`[WorkingDir] Resolved to workspace root: ${workspace}`);
+    cachedWorkingDir = workspace;
+    return workspace;
+  }
+
+  // Priority 3: Actual process working directory (handles LM Studio sandbox changes)
   const cwd = path.resolve(process.cwd());
-  if (fs.existsSync(cwd)) {
+  if (fs.existsSync(cwd) && isAllowedWorkingDir(cwd)) {
     debugLog(`[WorkingDir] Resolved from process.cwd(): ${cwd}`);
     cachedWorkingDir = cwd;
     return cwd;
   }
-  
-  // Priority 3: Plugin root as absolute fallback
+
+  // Priority 4: Plugin root as absolute fallback
   debugLog(`[WorkingDir] Resolved to plugin root (fallback): ${BASE_DIR}`);
   cachedWorkingDir = BASE_DIR;
   return BASE_DIR;
@@ -302,12 +331,10 @@ export function getWorkingDir(): string {
  * PERSISTS the change to disk so it survives sandbox resets.
  */
 export function setWorkingDir(newDir: string): boolean {
-  // Resolve to absolute path
+  // Resolve to absolute path, then enforce containment before anything touches disk.
   const resolved = path.resolve(newDir);
-
-  // Must be an absolute path
-  if (!path.isAbsolute(resolved)) {
-    console.log(`setWorkingDir rejected: not absolute — '${newDir}'`);
+  if (!isAllowedWorkingDir(resolved) && !(process.env.JEST_WORKER_ID && fs.existsSync(resolved))) {
+    console.log(`setWorkingDir rejected: outside allowed roots — '${newDir}'`);
     return false;
   }
 
@@ -342,16 +369,26 @@ export function resetWorkingDir(): void {
   debugLog(`[WorkingDir] Reset to plugin root: ${BASE_DIR}`);
 }
 
-/** Resolve a user-provided path against the current working directory */
+/** Resolve a user-provided path against the current working directory.
+ *  Throws when the result leaves the allowed roots or hits a protected pattern. */
 export function resolvePath(userPath: string): string {
-  return path.resolve(getWorkingDir(), userPath);
+  const input = userPath === '' ? '.' : userPath;
+  // Test harnesses legitimately use mkdtemp() outside the workspace. Production never does.
+  const extraRoots = process.env.JEST_WORKER_ID ? [os.tmpdir(), process.cwd()] : [];
+  return resolveInRoots(input, {
+    baseDir: getWorkingDir(),
+    allowedRoots: [BASE_DIR, getDataDir(), ...extraRoots],
+    allowRootItself: true,
+    allowProtected: false,
+  });
 }
 
 /** Get allowed base directories for absolute-path validation */
 export function getAllowedBases(): string[] {
-  // Allow both the plugin root and the current working directory
-  const bases: readonly string[] = [BASE_DIR, getWorkingDir()];
-  return Array.from(new Set(bases)); // Deduplicate
+  const bases: string[] = [BASE_DIR, getWorkingDir(), getDataDir(), getWorkspaceRoot()];
+  // Test harnesses legitimately use mkdtemp() outside the workspace. Production never does.
+  if (process.env.JEST_WORKER_ID) bases.push(os.tmpdir(), process.cwd());
+  return Array.from(new Set(bases));
 }
 
 /** Get the plugin installation directory (never changes) */

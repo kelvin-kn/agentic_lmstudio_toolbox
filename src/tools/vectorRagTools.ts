@@ -736,28 +736,48 @@ async function ragIndexXlsx({ filePath, chunkSize = 100, includeSheetNames }: Ra
 
     const store = getSharedStore();
 
-    // Load XLSX and extract sheet data using xlsx library
+    // Load XLSX and extract sheet data using exceljs (maintained; xlsx@0.18.5 is EOL).
     /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-return */
-    let xlsx: any;
+    let ExcelJS: any;
     try {
-      xlsx = await import('xlsx');
+      const imported: any = await import('exceljs');
+      ExcelJS = imported.default ?? imported;
     } catch {
-      return { success: false, error: `xlsx package not installed. Run: npm install xlsx` };
+      return { success: false, error: `exceljs package not installed. Run: npm install exceljs` };
     }
 
     const dataBuffer = fs.readFileSync(filePath);
-    const workbook = xlsx.read(dataBuffer, { type: 'buffer' });
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(dataBuffer);
+
+    const cellText = (value: any): string => {
+      if (value === null || value === undefined) return '';
+      if (typeof value === 'object') {
+        if (value.text !== undefined) return String(value.text);
+        if (value.result !== undefined) return String(value.result);
+        if (value.richText) return value.richText.map((r: any) => r.text ?? '').join('');
+        if (value.hyperlink) return String(value.hyperlink);
+      }
+      return String(value);
+    };
 
     // Extract all sheets as arrays of rows (each row is a comma-separated string)
     const sheets: Array<{ name: string; rows: string[] }> = [];
-    for (const sheetName of workbook.SheetNames) {
-      const sheetData = xlsx.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1 });
-      // Convert each row to a comma-separated string for readability in chunks
-      const rows = sheetData.map((row: any[]) => row.map(cell => cell ?? '').join(', ')) as string[];
-      sheets.push({ name: sheetName, rows });
-    }
+    const sheetNames: string[] = [];
+    workbook.eachSheet((worksheet: any) => {
+      if (!worksheet || worksheet.state === 'hidden') return;
+      sheetNames.push(worksheet.name);
+      const rows: string[] = [];
+      worksheet.eachRow({ includeEmpty: false }, (row: any) => {
+        const values: string[] = [];
+        const count = Math.max(row.cellCount ?? 0, row.values?.length ?? 0);
+        for (let i = 1; i <= count; i++) values.push(cellText(row.getCell(i).value));
+        if (values.some((v) => v !== '')) rows.push(values.join(', '));
+      });
+      sheets.push({ name: worksheet.name, rows });
+    });
 
-    console.log(`[AI Toolbox] XLSX loaded: ${workbook.SheetNames.length} sheets`);
+    console.log(`[AI Toolbox] XLSX loaded: ${sheetNames.length} sheets`);
 
     // Chunk the spreadsheet data
     const chunks = chunkXlsxData(sheets, chunkSize, includeSheetNames ?? true);
@@ -783,8 +803,8 @@ async function ragIndexXlsx({ filePath, chunkSize = 100, includeSheetNames }: Ra
       success: true,
       data: {
         indexedChunks: chunks.length,
-        sheetsCount: (workbook.SheetNames as string[]).length,
-        sheetNames: workbook.SheetNames as string[],
+        sheetsCount: sheetNames.length,
+        sheetNames,
         chunkSizeRows: chunkSize,
         totalDocumentsAfterIndexing: store.count,
         filePath,
