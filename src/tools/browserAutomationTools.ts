@@ -2,13 +2,13 @@ import type { Tool } from '@lmstudio/sdk';
 import { tool } from '@lmstudio/sdk';
 import { z } from 'zod';
 // C5 FIX: Proper typing instead of any
-import type * as Puppeteer from 'puppeteer';
+import type * as Puppeteer from 'puppeteer-core';
 
 let puppeteerModule: typeof Puppeteer | null = null;
 
 async function getPuppeteer(): Promise<typeof Puppeteer> {
   if (!puppeteerModule) {
-    const imported = await import('puppeteer');
+    const imported = await import('puppeteer-core');
     puppeteerModule = imported.default || imported;
   }
   return puppeteerModule;

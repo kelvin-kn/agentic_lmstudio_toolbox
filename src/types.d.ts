@@ -23,7 +23,7 @@ declare module 'html-to-text' {
   export { htmlToText };
 }
 
-declare module 'puppeteer' {
+declare module 'puppeteer-core' {
   interface Browser {
     newPage(): Promise<Page>;
     close(): void;

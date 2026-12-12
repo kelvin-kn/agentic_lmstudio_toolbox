@@ -1,7 +1,7 @@
 {
-  "name": "@lmstudio/ai-toolbox",
-  "version": "v1.9.26",
-  "description": "All-in-one AI agent toolkit plugin for LM Studio — 130+ ready-made local-LLM tool calls: safe file editing & hang-proof codebase search, AST code refactoring, background commands, web research, headless browser automation, Git/GitHub workflows, OCR & image tools, read-only SQLite, document parsing (PDF/DOCX/TXT), sandboxed JS/Python execution, local semantic RAG over PDF/DOCX/XLSX, HTTP client, cross-project memory with self-managing context windows, data visualization & UI generation, task planning, and backup/restore. 1372 passing tests across 92 suites · 5 locales · MIT.",
+  "name": "agentic-toolbox",
+  "version": "0.1.0",
+  "description": "Hardened, sandbox-aware LM Studio tool toolbox (fork of ai-toolbox v1.9.26)",
   "type": "commonjs",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -36,15 +36,15 @@
     "pdf-parse": "^1.1.1",
     "pixelmatch": "^7.2.0",
     "pngjs": "^7.0.0",
-    "puppeteer": "^24.0.0",
     "ripgrep": "^0.3.1",
     "sharp": "^0.35.3",
-    "ssh2": "^1.17.0",
     "tesseract.js": "^7.0.0",
     "unzipper": "^0.12.3",
-    "xlsx": "^0.18.5",
     "zod": "^3.25.0",
-    "zod-to-json-schema": "^3.24.1"
+    "zod-to-json-schema": "^3.24.1",
+    "puppeteer-core": "^24.0.0",
+    "exceljs": "^4.4.0",
+    "chart.js": "^4.4.7"
   },
   "devDependencies": {
     "@types/archiver": "^7.0.0",

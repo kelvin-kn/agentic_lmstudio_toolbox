@@ -236,7 +236,7 @@ export function registerUiGenerationTools(_config: PluginConfig): Tool[] {
         // Take screenshot if requested (using Puppeteer)
         if (screenshot_path) {
           try {
-            const puppeteerModule = await import('puppeteer');
+            const puppeteerModule = await import('puppeteer-core');
             const browser = await puppeteerModule.default.launch({ headless: true });
             const page = await browser.newPage();
             

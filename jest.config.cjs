@@ -23,6 +23,18 @@ module.exports = {
     ],
   },
   moduleNameMapper: {
+    // Hardened toolbox additions (sandbox policy, audit, meta tools) — same RC#4 explicit .js class.
+    '^\\.\\/sandbox\\/paths\\.js$': '<rootDir>/src/sandbox/paths.ts',
+    '^\\.\\/paths\\.js$': '<rootDir>/src/sandbox/paths.ts',
+    '^\\.\\.\\/sandbox\\/paths\\.js$': '<rootDir>/src/sandbox/paths.ts',
+    '^\\.\\/sandbox\\/trash\\.js$': '<rootDir>/src/sandbox/trash.ts',
+    '^\\.\\.\\/sandbox\\/trash\\.js$': '<rootDir>/src/sandbox/trash.ts',
+    '^\\.\\/sandbox\\/network\\.js$': '<rootDir>/src/sandbox/network.ts',
+    '^\\.\\.\\/sandbox\\/network\\.js$': '<rootDir>/src/sandbox/network.ts',
+    '^\\.\\/audit\\.js$': '<rootDir>/src/audit.ts',
+    '^\\.\\.\\/audit\\.js$': '<rootDir>/src/audit.ts',
+    '^\\.\\/tools\\/metaTools\\.js$': '<rootDir>/src/tools/metaTools.ts',
+    '^\\.\\.\\/tools\\/metaTools\\.js$': '<rootDir>/src/tools/metaTools.ts',
     // ── Source file .js rewrites (NodeNext style — keep for static imports) ──
     '^\\.\\./src/(.*)\\.js$': '<rootDir>/src/$1',
     '^\\.\\./tests/(.*)\\.js$': '<rootDir>/tests/$1',

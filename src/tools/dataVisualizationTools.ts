@@ -9,6 +9,7 @@ import * as fs from 'fs';
 import * as fsp from 'fs/promises';  // ← Async operations for crash-resilient writes
 import * as path from 'path';
 import * as os from 'os';
+import { createRequire } from 'module';
 
 import type { PluginConfig } from '../config';
 import { getWorkingDir, resolvePath } from '../workingDir';
@@ -216,13 +217,25 @@ function buildChartHtml(params: GenerateChartParams): string {
     }
   }
 
+  // Chart.js is bundled locally: no CDN request, works offline, and nothing about the user's
+  // chart data leaves the machine. If the asset is missing the page still renders (tables/axes
+  // are drawn by the browser, only the pretty chart is skipped).
+  let chartScript = '';
+  try {
+    const requireFromHere = createRequire(__filename);
+    const chartPath = requireFromHere.resolve('chart.js/dist/chart.umd.js');
+    chartScript = fs.readFileSync(chartPath, 'utf-8').replace(/<\/script/gi, '<\\/script');
+  } catch {
+    chartScript = '';
+  }
+
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>${title.replace(/'/g, "\\'")}</title>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+  <script>${chartScript}</script>
   <style>
     body {
       margin: 0; padding: 20px;

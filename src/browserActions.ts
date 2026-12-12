@@ -5,7 +5,7 @@
 import type { PluginConfig} from './config';
 import { DEFAULT_CONFIG } from './config';
 // H1 FIX: Import Puppeteer types instead of using any
-import type * as Puppeteer from 'puppeteer';
+import type * as Puppeteer from 'puppeteer-core';
 
 export type BrowserActionType = 
   | 'wait_for_selector'

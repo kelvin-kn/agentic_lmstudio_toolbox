@@ -1,8 +1,8 @@
 {
   "type": "plugin",
   "runner": "node",
-  "owner": "crunch3r",
-  "name": "ai-toolbox",
-  "version": "v1.9.26",
+  "owner": "bell-bylund",
+  "name": "agentic-toolbox",
+  "version": "0.1.0",
   "revision": 1
 }
