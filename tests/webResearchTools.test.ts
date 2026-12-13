@@ -112,6 +112,36 @@ describe('Web Research Tools', () => {
       // Should fall back to next engine, not fail completely
       expect(result).toBeDefined();
     });
+
+    test('parses Bing SERP and unwraps its redirect links', async () => {
+      const { search } = require('duck-duck-scrape');
+      (search as jest.Mock).mockRejectedValue(new Error('DDG anomaly'));
+      const { fetchWithRetry } = require('../src/performanceUtils');
+      const html = [
+        '<ol id="b_results">',
+        '<li class="b_algo" data-id iid=SERP.1>',
+        '<h2><a href="https://www.bing.com/ck/a?!&amp;&amp;p=x&amp;u=a1aHR0cHM6Ly9leGFtcGxlLmNvbS8&amp;ntb=1">Example &amp; Title</a></h2>',
+        '<p>A useful description.</p>',
+        '</li>',
+        '</ol>',
+      ].join('');
+      (fetchWithRetry as jest.Mock).mockResolvedValueOnce({
+        ok: true,
+        headers: { get: () => null },
+        body: streamFromChunks([new TextEncoder().encode(html)]),
+      });
+
+      const tool = tools?.find(t => t.name === 'web_search');
+      const result = await tool?.implementation({ query: 'example' }) as any;
+
+      expect(result.success).toBe(true);
+      expect(result.data.engine).toBe('bing');
+      expect(result.data.results[0]).toMatchObject({
+        title: 'Example & Title',
+        url: 'https://example.com/',
+        description: 'A useful description.',
+      });
+    });
   });
 
   describe('fetch_web_content', () => {
@@ -211,15 +241,15 @@ describe('Web Research Tools', () => {
       },
     });
 
-    // google-style shell page: 200 OK, JS-required marker, zero parseable <h3> result elements
+    // google/bing-style shell page: 200 OK, zero parseable result elements
     const shellHtml = '<html><body>This page requires JavaScript. ucbcb=1</body></html>';
-    // bing-style healthy page with real results (parse target of the exact regex in searchBing())
-    const bingGoodHtml = [1, 2]
-      .map((i) => `<li class="b_algo"><a href="https://ok.example/page${i}" rel="">Title ${i}</a></li>`)
+    // DuckDuckGo-fetch-style healthy page with real results (parse target of searchDDGFetch())
+    const ddgGoodHtml = [1, 2]
+      .map((i) => `<a class="result__a" href="https://ok.example/page${i}" rel="">Title ${i}</a>`)
       .join('');
 
-    // Per-engine fetch sequence: ddg-fetch → shell (0), google → shell (0), bing → real results (2)
-    const fetchSequence = [shellHtml, shellHtml, bingGoodHtml];
+    // Per-engine fetch sequence: bing → shell (0), ddg-fetch → real results (2)
+    const fetchSequence = [shellHtml, ddgGoodHtml];
     let fetchCalls = 0;
 
     beforeEach(() => {
@@ -240,11 +270,11 @@ describe('Web Research Tools', () => {
       expect(tool).toBeDefined(); // sanity guard — fail loudly if registration changed
       const result: any = await tool?.implementation({ query: 'blocked engine probe' });
 
-      // Chain path: ddg-api throws → ddg-fetch 0 results (shell) → MUST CONTINUE → google 0 → bing real data
+      // Chain path: bing 0 results (shell) → MUST CONTINUE → ddg-api throws → ddg-fetch real data
       expect(result.success).toBe(true);
-      expect(result.data.engine).toBe('bing');
+      expect(result.data.engine).toBe('ddg-fetch');
       expect(result.data.count).toBe(2);
-      expect(fetchCalls).toBe(3); // ddg-fetch, google, bing — all three were reached
+      expect(fetchCalls).toBe(2); // bing shell + ddg-fetch real page — both were reached
     });
 
     test('all engines empty reports blocked/empty wording, not "all failed"', async () => {

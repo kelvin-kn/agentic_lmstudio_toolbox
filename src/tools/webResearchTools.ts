@@ -134,36 +134,64 @@ async function searchGoogle(query: string, hostSignal?: AbortSignal): Promise<Se
   return results.slice(0, 10);
 }
 
+/** Strip tags and decode the handful of entities SERPs actually emit. */
+function cleanSerpText(html: string): string {
+  return html
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&#(\d+);/g, (_m, code: string) => String.fromCharCode(Number(code)))
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** Bing wraps result links in /ck/a?...&u=a1<base64url>. Unwrap to the real target. */
+function decodeBingUrl(href: string): string {
+  try {
+    const cleaned = href.replace(/&amp;/g, '&');
+    const url = new URL(cleaned, 'https://www.bing.com');
+    const wrapped = url.searchParams.get('u');
+    if (wrapped?.startsWith('a1')) {
+      const payload = wrapped.slice(2).replace(/-/g, '+').replace(/_/g, '/');
+      return Buffer.from(payload, 'base64').toString('utf8');
+    }
+    return url.href;
+  } catch {
+    return href;
+  }
+}
+
 /** Bing Search via HTML Fetch */
 async function searchBing(query: string, hostSignal?: AbortSignal): Promise<SearchResultItem[]> { // 04.10 ABORT-CONTRACT
   const signal = mergeHostSignal(hostSignal); // grepGuard idiom — helper below the engines table; null keeps fetchWithRetry's own 30 s guard path byte-identical
   const response = await fetchWithRetry(
-    `https://www.bing.com/search?q=${encodeURIComponent(query)}&count=10`,
-    { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' }, ...(signal && { signal }) } // spread is a no-op without hostSignal — happy path untouched
+    `https://www.bing.com/search?q=${encodeURIComponent(query)}&count=10&setlang=en`,
+    { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36', 'Accept-Language': 'en-US,en;q=0.9' }, ...(signal && { signal }) } // spread is a no-op without hostSignal — happy path untouched
   );
   if (!response.ok) throw new Error(`Bing search failed: ${response.status}`);
 
   // OOM guard: bounded DURING transfer (was unbounded response.text() — full page buffered first,
   // the exact pattern that exhausted the plugin host heap on 2026-08-24 during fallback-engine runs).
   const html = await readCappedText(response, MAX_SEARCH_HTML_CHARS);
-  // Parse Bing results — similar approach to Google
   const results: SearchResultItem[] = [];
-  const resultRegex = /<li class="b_algo"[^>]*>(.*?)<\/li>/gs;
-
-  let match;
-  while ((match = resultRegex.exec(html)) !== null) {
-    const block = match[1];
-    const titleMatch = block.match(/<a[^>]+href="([^"]+)"[^>]*>([^<]+)<\/a>/);
-    if (titleMatch) {
-      results.push({
-        title: titleMatch[2],
-        url: titleMatch[1],
-        description: '',
-      });
-    }
+  const blockRegex = /<li class="b_algo"[^>]*>([\s\S]*?)<\/li>/g;
+  let block: RegExpExecArray | null;
+  while ((block = blockRegex.exec(html)) !== null) {
+    const body = block[1];
+    const link = body.match(/<h2[^>]*>\s*<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/);
+    if (!link) continue;
+    const url = decodeBingUrl(link[1]);
+    const title = cleanSerpText(link[2]);
+    if (!title || !/^https?:/i.test(url)) continue;
+    const snippet = body.match(/<p[^>]*>([\s\S]*?)<\/p>/);
+    results.push({ title, url, description: snippet ? cleanSerpText(snippet[1]) : '' });
+    if (results.length >= 10) break;
   }
-
-  return results.slice(0, 10);
+  return results;
 }
 
 /** All available Search Engine Functions */
@@ -175,8 +203,11 @@ const SEARCH_ENGINES: Record<string, SearchEngineFn> = {
   'bing': searchBing,
 };
 
-/** Hardcoded fallback order — DuckDuckGo API is always tried first (Google/Bing block automated requests) */
-const FALLBACK_ORDER: readonly string[] = ['ddg-api', 'ddg-fetch', 'google', 'bing'];
+/** Hardcoded fallback order. Bing first: DuckDuckGo's HTML/API endpoints now answer
+ *  bot checks with 202/“anomaly” responses from ordinary desktop IPs, and Google returns
+ *  a consent/JS shell. Bing's HTML is still parseable; DDG stays as a fallback for the
+ *  days Bing changes its markup. */
+const FALLBACK_ORDER: readonly string[] = ['bing', 'ddg-api', 'ddg-fetch', 'google'];
 
 // ==================== 04.10 ABORT-CONTRACT (house idiom, continued) ====================
 /**
@@ -207,7 +238,8 @@ function mergeHostSignal(hostSignal?: AbortSignal): AbortSignal | null {
 
 /**
  * Web search with automatic fallback.
- * DuckDuckGo API is always the primary engine — UI config is ignored to prevent broken search.
+ * Bing is primary because DDG now blocks ordinary clients; the UI chain setting is
+ * ignored so a stale preference cannot leave search permanently broken.
  */
 async function searchWithFallbackChain(
   query: string,
