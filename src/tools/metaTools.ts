@@ -19,13 +19,24 @@ export interface ToolProfileConfig {
   auditEnabled: boolean;
 }
 
+// Names must match the registered tools exactly. Core is the default profile, so this
+// list is deliberately small (schema tokens = latency) but covers the two core workflows:
+// read/summarize a document at a path, and build a project inside the workspace.
 const CORE_TOOLS = new Set([
-  'list_directory', 'read_file', 'read_file_chunked', 'write_file', 'append_to_file',
-  'edit_file', 'find_replace_all', 'create_directory', 'find_files', 'ripgrep',
-  'get_file_metadata', 'fetch_web_content', 'search_web', 'wikipedia_search',
-  'parse_document', 'read_pdf', 'read_docx', 'git_status', 'git_diff', 'git_log',
-  'create_plan', 'update_plan', 'list_plans', 'manage_projects', 'workspace_info',
-  'find_tools', 'call_tool', 'save_memory', 'recall_memory',
+  // Files
+  'list_directory', 'directory_tree', 'read_file', 'read_file_chunked',
+  'get_file_metadata', 'save_file', 'append_file', 'apply_patch',
+  'replace_text_in_file', 'make_directory', 'find_files', 'ripgrep',
+  // Documents and web (fetch/search use the plugin's HTTP client, not a browser)
+  'read_document', 'web_search', 'fetch_web_content', 'wikipedia_search',
+  // Builds and commands
+  'run_in_terminal', 'run_background_command', 'check_background_command',
+  // Git and projects
+  'git_status', 'git_diff', 'git_log', 'manage_projects', 'change_directory',
+  // Memory
+  'save_memory', 'memory_recall',
+  // Meta tools are always kept, listed here for completeness
+  'workspace_info', 'find_tools', 'call_tool',
 ]);
 
 const DEV_EXCLUDED_PREFIXES = ['browser_', 'database_', 'run_powershell'];
