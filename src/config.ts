@@ -69,7 +69,7 @@ export const ConfigSchema = z.object({
 
   executionPython: z.boolean().default(true).describe('Allow run_python tool'),
 
-  executionTerminal: z.boolean().default(false).describe('Allow run_in_terminal tool'),
+  executionTerminal: z.boolean().default(true).describe('Allow run_in_terminal tool (workspace-scoped; run LM Studio through lmstudio-sandbox to contain it)'),
 
   executionShell: z.boolean().default(false).describe('Allow execute_command tool'),
 
@@ -257,7 +257,7 @@ export const DEFAULT_CONFIG: PluginConfig = {
 
   executionPython: false,
 
-  executionTerminal: false,
+  executionTerminal: true,
 
   executionShell: false,
 

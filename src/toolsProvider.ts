@@ -956,5 +956,7 @@ export async function toolsProvider(ctl: ToolsProviderController): Promise<Tool[
   const exposed = filterByProfile(catalogue, (config.toolProfile ?? 'core') as 'core' | 'dev' | 'full');
 
   console.log(`[AI Toolbox] Exposed ${exposed.length} of ${catalogue.length} tools to LLM (profile: ${config.toolProfile ?? 'core'}).`);
+  // Names, not just the count: makes "the model cannot see tool X" diagnosable from the log.
+  console.log(`[AI Toolbox] Exposed names: ${exposed.map((t) => t.name).join(', ')}`);
   return exposed;
 }

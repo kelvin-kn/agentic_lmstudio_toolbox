@@ -15,7 +15,7 @@
 >
 > **Run it contained:** `lmstudio-sandbox` (offline) or `lmstudio-sandbox --online` (web tools). Both live outside the LM Studio install tree, so app updates do not remove them. Desktop entries are installed as **LM Studio (sandboxed, offline)** and **LM Studio (sandboxed, online)**.
 >
-> **Speed defaults:** the `core` tool profile is the default (29 schemas instead of 67) and ContextGuard/auto-tracking/compaction/budget guards are off. `find_tools` + `call_tool` still reach every hidden tool. Turn features back on only when you want them.
+> **Speed defaults:** the `core` tool profile is the default (the essentials, not 67 schemas) and ContextGuard/auto-tracking/compaction/budget guards are off. `find_tools` + `call_tool` still reach every hidden tool. Turn features back on only when you want them. `run_in_terminal` is on by default so "build this project" works; start LM Studio through `lmstudio-sandbox` to contain commands.
 >
 > **Settings without the UI:** some LM Studio builds do not expand plugin rows in the Integrations panel. Quit LM Studio and use `lmstudio-toolbox-config list`, `lmstudio-toolbox-config set toolProfile dev`, etc. Stored settings override code defaults; `unset KEY` restores the default.
 >
