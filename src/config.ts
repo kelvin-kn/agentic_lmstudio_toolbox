@@ -48,7 +48,7 @@ export const ConfigSchema = z.object({
   utility: z.boolean().default(true).describe('Enable Utility & Maintenance Tools (backup, chart generation, markdown preview, line operations)'),
 
   // ── 📋 TASK PLANNING TOOLS ───────────────────────────────────────
-  taskPlanning: z.boolean().default(true).describe('Enable structured multi-step workflow tools (create_plan, update_plan_step, get_plan)'),
+  taskPlanning: z.boolean().default(false).describe('Enable structured multi-step workflow tools (create_plan, update_plan_step, get_plan)'),
 
   // ── 🧭 TOOL ORDERING (cluster-aware, wired 18.09) ───────────────────────
 
@@ -151,14 +151,14 @@ export const ConfigSchema = z.object({
 
   // Notification Settings
 
-  notificationsEnabled: z.boolean().default(true),
+  notificationsEnabled: z.boolean().default(false),
 
   // Temporal Awareness (merged from up_to_date)
   temporalAwareness: z.boolean().default(true).describe('Enable automatic date/time injection into prompts'),
   dateFormatStyle: z.enum(['standard', 'heuteIst']).default('standard').describe('Date format style for temporal awareness'),
 
   // ── 🧠 CONTEXT GUARD SETTINGS ───────────────────────────────────
-  contextGuardEnabled: z.boolean().default(true).describe('Enable ContextGuard token management and history compression'),
+  contextGuardEnabled: z.boolean().default(false).describe('Enable ContextGuard token management and history compression — OFF by default for speed; enable if you want auto-compression'),
   contextGuardCompressionPercent: z.number().min(50).max(100).default(90).describe('History compression triggers at this percentage of the effective context window (the active model\'s reported window; built-in 30k fallback when unavailable)'),
   contextGuardAgenticDensity: z.number().min(1).max(20).default(3.6).describe('Chars-per-token density used to estimate token counts from character length for agentic content (prose + tool output mix; live-measured band ~3.2-3.4, see provenance in tokenStatsManager.ts)'),
   // Budget-Guard-Arc (05.11, owner ruling 04.11): deterministic context-limit protection — M1 pre-call cost gate on the
@@ -175,24 +175,24 @@ export const ConfigSchema = z.object({
   // Budget-Guard-Arc (05.11) flat host-facing keys: getGlobalPluginConfig().get() is typed over FLAT scalar schematics field
   // names only — the nested budgetGuard block above is assembled from these five in toolsProvider.ts (house pattern, cf. L241).
   // No UI label objects are attached: plain literals keep the change out of the UiLabels/locale surface entirely.
-  budgetGuardEnabled: z.boolean().default(true), // flipped false→true 06.11 per owner order (master switch ON by default; explicit OFF = byte-identical legacy)
+  budgetGuardEnabled: z.boolean().default(false), // OFF by default for speed; enable in LM Studio settings if you want context-limit protection
   budgetGuardAdvisoryThresholdPct: z.number().min(1).max(99).default(80),
   budgetGuardSpillThresholdPct: z.number().min(1).max(99).default(92),
   budgetGuardAutopauseThresholdPct: z.number().min(1).max(99).default(85),
   budgetGuardSafetyMarginPct: z.number().min(0).max(50).default(8),
-  contextGuardForceSummaryOnCompress: z.boolean().default(true).describe('Forced cross-session continuity save (07.10 arc C): when compression triggers, a structured session summary is generated via the Summary Model and persisted BEFORE history is compressed'),
-  contextGuardSmartReading: z.boolean().default(true).describe('Enable keyword-based smart file reading'),
+  contextGuardForceSummaryOnCompress: z.boolean().default(false).describe('Forced cross-session continuity save (07.10 arc C): OFF by default — when compression triggers, a structured session summary is generated via the Summary Model and persisted BEFORE history is compressed'),
+  contextGuardSmartReading: z.boolean().default(false).describe('Enable keyword-based smart file reading'),
   contextGuardSummaryModel: z.string().default('').describe('LM Studio model name for summarization (leave empty to use current chat model)'),
-  contextGuardTerminalFilterEnabled: z.boolean().default(true).describe('Enable terminal output filtering'),
+  contextGuardTerminalFilterEnabled: z.boolean().default(false).describe('Enable terminal output filtering'),
   contextGuardTerminalFilterLength: z.number().min(100).max(20000).default(2000).describe('Max chars before terminal output is filtered'),
 
   // ── C COMPACTION FAMILY (24.09): pre-summarization pruning of oversized tool payloads ──
-  compactionEnabled: z.boolean().default(true).describe('Prune oversized tool payloads BEFORE history summarization; verbatim copies are stored in .ai_toolbox/compaction/'),
+  compactionEnabled: z.boolean().default(false).describe('Prune oversized tool payloads BEFORE history summarization; verbatim copies are stored in .ai_toolbox/compaction/ — OFF by default for speed'),
   compactionMaxResultBytes: z.number().min(1024).max(1048576).default(16384).describe('Byte budget per tool-result payload before pre-summarization pruning (default 16 KiB)'),
-  contextUsageFooter: z.boolean().default(true).describe('LLM-side limit awareness: surface a compact context-usage footer on tool results once projected chat usage crosses half the window — appended to string results and added as an additive ctx_footer field on plain-object results (format A, near-limit advisory at >=90%)'),
+  contextUsageFooter: z.boolean().default(false).describe('LLM-side limit awareness: surface a compact context-usage footer on tool results once projected chat usage crosses half the window — appended to string results and added as an additive ctx_footer field on plain-object results (format A, near-limit advisory at >=90%)'),
 
   // ── 🤖 AUTO-TRACKING SETTINGS ────────────────────────────────────
-  autoTrackingEnabled: z.boolean().default(true).describe('Automatically tracks decisions, completions, and bug fixes in the background.'),
+  autoTrackingEnabled: z.boolean().default(false).describe('Automatically tracks decisions, completions, and bug fixes in the background. — OFF by default for speed'),
   autoTrackTokenThreshold: z.number().min(10).max(100).default(75).describe('Trigger session memory save when token usage reaches this percentage (default: 75%)'),
   autoTrackDecisions: z.boolean().default(true).describe('Auto-track decisions and conclusions ("I decided", "conclusion")'),
   autoTrackCompletions: z.boolean().default(true).describe('Auto-track task completions ("successfully completed", "finished")'),
@@ -302,42 +302,41 @@ stateMaxSize: 262144,
   // 🌐 UL-v2 step-5 (27.10): default raised 'en' → 'auto' — follows the host app / OS locale chain; concrete picks persist to .ai_toolbox_state.json (see uiLabelBake.ts)
   language: 'auto',
 
-  notificationsEnabled: true,
+  notificationsEnabled: false, // OFF by default — no update checks or network calls unless you enable them
 
   temporalAwareness: true,
 
   dateFormatStyle: 'standard',
 
-  contextGuardEnabled: true,
+  contextGuardEnabled: false, // OFF by default so the plugin is fast out of the box; enable in LM Studio settings if you want auto-compression
 
   contextGuardCompressionPercent: 90, // 📊 ContextGuard: compression trigger as % of effective context window (replaces absolute contextGuardTokenLimit, 07.10)
   contextGuardAgenticDensity: 3.6, // 🔢 agentic chars-per-token density (user-editable menu field, 15.10) — default raised 3.4→3.6 on 15.10 owner instruction (ABOVE the live-measured band ~3.2-3.4; not probe-justified); provenance in tokenStatsManager.ts
-  budgetGuardEnabled: true,                  // Budget-Guard-Arc (05.11) master switch — flipped OFF→ON by owner order 06.11; explicit false restores byte-identical legacy behavior
+  budgetGuardEnabled: false,                  // Budget-Guard-Arc (05.11) master switch — OFF by default for speed
   budgetGuard: {                             // nested consumer-facing block (assembled from the flat keys in toolsProvider.ts); both sets are part of PluginConfig
-    enabled: true, advisory_threshold_pct: 80, spill_threshold_pct: 92, autopause_threshold_pct: 85, safety_margin_pct: 8,
+    enabled: false, advisory_threshold_pct: 80, spill_threshold_pct: 92, autopause_threshold_pct: 85, safety_margin_pct: 8,
   },
   budgetGuardAdvisoryThresholdPct: 80,       // M1 pre-call cost gate edge on the read path (owner ruling 04.11)
   budgetGuardSpillThresholdPct: 92,          // M2 budget-aware spill edge — stricter of absolute vs budget wins
   budgetGuardAutopauseThresholdPct: 85,      // M3 auto-persist session-memory edge, max once per session
   budgetGuardSafetyMarginPct: 8,             // M2 reserve ⇒ limit×(1−margin)=limit×0.92 — consistent with spill threshold (default 8 ⇒ budget = limit × 0.92)
-  contextGuardForceSummaryOnCompress: true, // 💾 Arc C (07.10): forced structured session-memory save at the compression trigger — generated before history destruction; telemetry checkpoint remains the fallback on any failure
+  contextGuardForceSummaryOnCompress: false, // 💾 Arc C (07.10): OFF by default — structured summary generation only when compression triggers and this is enabled
 
-  contextGuardSmartReading: true,
+  contextGuardSmartReading: false,
 
   contextGuardSummaryModel: '',
 
-  contextGuardTerminalFilterEnabled: true,
+  contextGuardTerminalFilterEnabled: false,
 
   contextGuardTerminalFilterLength: 2000,
 
-  compactionEnabled: true,
+  compactionEnabled: false,   // OFF by default — payload pruning only when explicitly enabled
   compactionMaxResultBytes: 16384,
 
-  // LLM-side limit awareness (02.10; widened 03.10 per option B): context-usage footer — appended to string
-  // tool results AND added as an additive ctx_footer field on plain-object results, gated at 50% usage
-  contextUsageFooter: true,
+  // LLM-side limit awareness (02.10; widened 03.10 per option B): context-usage footer — OFF by default for speed
+  contextUsageFooter: false,
 
-  autoTrackingEnabled: true,
+  autoTrackingEnabled: false, // OFF by default — background decision/completion tracking only when enabled
 
   autoTrackTokenThreshold: 75,
 
@@ -349,7 +348,7 @@ stateMaxSize: 262144,
 
   autoSummaryInterval: 50,
 
-  taskPlanning: true,
+  taskPlanning: false,
 
   clusterAwareToolOrder: true,
 
