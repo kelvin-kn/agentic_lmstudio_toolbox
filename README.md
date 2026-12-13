@@ -11,6 +11,15 @@
 <br>
 </div>
 
+> ### This fork: sandbox-first, fast by default
+>
+> **Run it contained:** `lmstudio-sandbox` (offline) or `lmstudio-sandbox --online` (web tools). Both live outside the LM Studio install tree, so app updates do not remove them. Desktop entries are installed as **LM Studio (sandboxed, offline)** and **LM Studio (sandboxed, online)**.
+>
+> **Speed defaults:** the `core` tool profile is the default (29 schemas instead of 67) and ContextGuard/auto-tracking/compaction/budget guards are off. `find_tools` + `call_tool` still reach every hidden tool. Turn features back on only when you want them.
+>
+> **Settings without the UI:** some LM Studio builds do not expand plugin rows in the Integrations panel. Quit LM Studio and use `lmstudio-toolbox-config list`, `lmstudio-toolbox-config set toolProfile dev`, etc. Stored settings override code defaults; `unset KEY` restores the default.
+>
+> **Web tools do not use Brave or Firefox.** `web_search`, `fetch_web_content` and the other web tools use the plugin's own HTTP client (SSRF-guarded). They require the `--online` profile; in the offline cage there is no network at all.
 
 **AI agent toolkit for LM Studio** — 117 local-LLM tools: file editing, codebase search, RAG, browser automation, Git & GitHub.
 

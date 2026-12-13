@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+"""Read and write the agentic-toolbox settings without the LM Studio UI.
+
+LM Studio stores application-wide plugin settings in
+~/.lmstudio/.internal/global-plugin-configs.json. Some LM Studio builds do not
+expand plugin rows in the Integrations panel, so this small CLI is the reliable
+way to change the toolbox defaults.
+
+Usage:
+  lmstudio-toolbox-config list
+  lmstudio-toolbox-config get toolProfile
+  lmstudio-toolbox-config set toolProfile core
+  lmstudio-toolbox-config set contextGuardEnabled false
+  lmstudio-toolbox-config unset toolProfile      # fall back to the code default
+
+Quit LM Studio first: the app owns this file and will overwrite external edits.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+PLUGIN_ID = "bell-bylund/agentic-toolbox"
+DEFAULT_CONFIG = Path.home() / ".lmstudio" / ".internal" / "global-plugin-configs.json"
+APP = "/opt/LM-Studio/lm-studio"
+
+
+def config_path() -> Path:
+    return Path(os.environ.get("LMS_GLOBAL_CONFIG", str(DEFAULT_CONFIG)))
+
+
+def load(path: Path) -> dict:
+    if not path.exists():
+        return {"json": {"plugins": []}, "meta": {"values": {"plugins": ["map"]}}}
+    with path.open("r", encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def plugin_entry(data: dict) -> dict:
+    plugins = data.setdefault("json", {}).setdefault("plugins", [])
+    for entry in plugins:
+        if isinstance(entry, list) and len(entry) == 2 and entry[0] == PLUGIN_ID:
+            if not isinstance(entry[1], dict):
+                entry[1] = {}
+            entry[1].setdefault("fields", [])
+            return entry[1]
+    entry = {"fields": []}
+    plugins.append([PLUGIN_ID, entry])
+    return entry
+
+
+def fields(entry: dict) -> list[dict]:
+    raw = entry.setdefault("fields", [])
+    return [f for f in raw if isinstance(f, dict) and "key" in f]
+
+
+def find_field(entry: dict, key: str) -> dict | None:
+    return next((f for f in fields(entry) if f.get("key") == key), None)
+
+
+def parse_value(text: str):
+    lowered = text.lower()
+    if lowered in ("true", "yes", "on"):
+        return True
+    if lowered in ("false", "no", "off"):
+        return False
+    if lowered in ("null", "none"):
+        return None
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        return text
+
+
+def lms_running() -> bool:
+    try:
+        result = subprocess.run(
+            ["pgrep", "-f", r"^" + APP + r"( |$)"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        return result.returncode == 0
+    except FileNotFoundError:
+        return False
+
+
+def save(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        shutil.copy2(path, path.with_suffix(path.suffix + ".bak"))
+    fd, tmp = tempfile.mkstemp(prefix="toolbox-config-", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, indent=1, ensure_ascii=False)
+            fh.write("\n")
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def main(argv: list[str]) -> int:
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(__doc__.strip())
+        return 0
+
+    command, rest = argv[0], argv[1:]
+    path = config_path()
+    data = load(path)
+    entry = plugin_entry(data)
+
+    if command == "list":
+        stored = {f["key"]: f.get("value") for f in fields(entry)}
+        if not stored:
+            print("No stored settings. The plugin uses its built-in defaults.")
+            return 0
+        for key in sorted(stored):
+            print(f"{key} = {json.dumps(stored[key])}")
+        return 0
+
+    if command == "get":
+        if len(rest) != 1:
+            print("usage: lmstudio-toolbox-config get KEY", file=sys.stderr)
+            return 2
+        field = find_field(entry, rest[0])
+        if field is None:
+            print(f"{rest[0]} is not stored; the code default applies.", file=sys.stderr)
+            return 1
+        print(json.dumps(field.get("value")))
+        return 0
+
+    if command == "set":
+        if len(rest) != 2:
+            print("usage: lmstudio-toolbox-config set KEY VALUE", file=sys.stderr)
+            return 2
+        key, value = rest[0], parse_value(rest[1])
+        field = find_field(entry, key)
+        if field is None:
+            entry["fields"].append({"key": key, "value": value})
+        else:
+            field["value"] = value
+        save(path, data)
+        print(f"set {key} = {json.dumps(value)}")
+        print("Restart LM Studio for the change to take effect.")
+        return 0
+
+    if command == "unset":
+        if len(rest) != 1:
+            print("usage: lmstudio-toolbox-config unset KEY", file=sys.stderr)
+            return 2
+        before = len(entry["fields"])
+        entry["fields"] = [f for f in entry["fields"] if f.get("key") != rest[0]]
+        if len(entry["fields"]) == before:
+            print(f"{rest[0]} was not stored.", file=sys.stderr)
+            return 1
+        save(path, data)
+        print(f"unset {rest[0]}; the code default applies again.")
+        print("Restart LM Studio for the change to take effect.")
+        return 0
+
+    print(f"unknown command: {command}", file=sys.stderr)
+    print(__doc__.strip(), file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    if lms_running():
+        print(
+            "LM Studio is running. Quit it first: the app owns its settings file\n"
+            "and will overwrite changes made while it is open.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    raise SystemExit(main(sys.argv[1:]))

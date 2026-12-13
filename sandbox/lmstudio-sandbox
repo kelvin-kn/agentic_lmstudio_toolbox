@@ -123,6 +123,29 @@ fi
 doctor >/dev/null || die "host check failed; run: lmstudio-sandbox --doctor"
 [ -x "$APP" ] || die "lm-studio not found at $APP (set LM_STUDIO_BIN)"
 
+# Desktop launches have no terminal. Keep a log so a failed start is diagnosable
+# instead of the icon silently doing nothing.
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/agentic-lmstudio"
+LAUNCH_LOG="$STATE_DIR/launch.log"
+if [ ! -t 1 ]; then
+  mkdir -p "$STATE_DIR"
+  exec >>"$LAUNCH_LOG" 2>&1
+  echo "=== $(date -Is) profile=$PROFILE workspace=$WORKSPACE ==="
+fi
+notify() {
+  command -v notify-send >/dev/null 2>&1 && notify-send "LM Studio sandbox" "$*" >/dev/null 2>&1 || true
+}
+
+# Electron's single-instance lock lives in ~/.lmstudio, which is shared with the normal
+# app. Starting the cage while LM Studio already runs makes the second instance hand off
+# and exit, which looks like "the sandbox does not launch". Fail loudly instead.
+if [ "$SHELL_MODE" = "0" ] && pgrep -f "^${APP}( |$)" >/dev/null 2>&1; then
+  MSG="LM Studio is already running. Quit the normal app, then start the sandboxed copy."
+  echo "lmstudio-sandbox: $MSG" >&2
+  notify "$MSG"
+  exit 1
+fi
+
 # ── Cage ─────────────────────────────────────────────────────────────────────
 APP_DIR="$(cd -- "$(dirname -- "$APP")" && pwd -P)"
 ARGS=(
