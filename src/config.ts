@@ -123,7 +123,7 @@ export const ConfigSchema = z.object({
   /** Destructive tools require an explicit confirm:true argument. */
   confirmDestructive: z.boolean().default(true).describe('Require confirm:true before delete_path / delete_files_by_pattern. Deleted items move to .trash, never rm -rf.'),
   /** Tool exposure profile: keep 143 schemas out of small context windows. */
-  toolProfile: z.enum(['core', 'dev', 'full']).default('dev').describe('core = essentials only, dev = common development tools, full = every tool. find_tools/call_tool reach the rest in any profile.'),
+  toolProfile: z.enum(['core', 'dev', 'full']).default('core').describe('core = essentials only (fastest), dev = common development tools, full = every tool. find_tools/call_tool reach the rest in any profile.'),
   /** Local JSONL audit ledger. */
   auditLog: z.boolean().default(true).describe('Write a local audit.jsonl record for every tool call (paths and hosts only; content is hashed). Never uploaded.'),
   /** Secondary agent endpoint must be loopback unless explicitly allowed. */
@@ -284,7 +284,7 @@ export const DEFAULT_CONFIG: PluginConfig = {
   allowedRoots: '',
   protectedPaths: '',
   confirmDestructive: true,
-  toolProfile: 'dev',
+  toolProfile: 'core',
   auditLog: true,
   allowRemoteSecondaryAgent: false,
 

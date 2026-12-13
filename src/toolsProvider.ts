@@ -946,15 +946,15 @@ export async function toolsProvider(ctl: ToolsProviderController): Promise<Tool[
   // discovers hidden tools, `call_tool` runs them through the same audited implementations.
   let catalogue: Tool[] = [];
   const metaTools = registerMetaTools(() => catalogue, {
-    profile: (config.toolProfile ?? 'dev') as 'core' | 'dev' | 'full',
+    profile: (config.toolProfile ?? 'core') as 'core' | 'dev' | 'full',
     auditEnabled: config.auditLog !== false,
   });
   catalogue = [...instrumented, ...metaTools];
   if (!config.clusterAwareToolOrder) {
     catalogue = [...catalogue].sort((a, b) => a.name.localeCompare(b.name));
   }
-  const exposed = filterByProfile(catalogue, (config.toolProfile ?? 'dev') as 'core' | 'dev' | 'full');
+  const exposed = filterByProfile(catalogue, (config.toolProfile ?? 'core') as 'core' | 'dev' | 'full');
 
-  console.log(`[AI Toolbox] Exposed ${exposed.length} of ${catalogue.length} tools to LLM (profile: ${config.toolProfile ?? 'dev'}).`);
+  console.log(`[AI Toolbox] Exposed ${exposed.length} of ${catalogue.length} tools to LLM (profile: ${config.toolProfile ?? 'core'}).`);
   return exposed;
 }

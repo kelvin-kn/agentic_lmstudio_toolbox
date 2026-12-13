@@ -774,8 +774,18 @@ export async function preprocess(
   // (see resolveTurnLanguage()). MUST sit before any consumer below: the S5 autoTracker call and the answer-language line
   // live INSIDE the ContextGuard try-block, whose finally runs well before Step 0.6+. One extra config fetch vs. a later
   // site — negligible per turn (config reads are fresh per call elsewhere in this file too).
-  const turnLang = resolveTurnLanguage(ctl.getGlobalPluginConfig(configSchematics).get('language'));
+  const turnConfig = ctl.getGlobalPluginConfig(configSchematics);
+  const turnLang = resolveTurnLanguage(turnConfig.get('language'));
   const rt = getRuntimeTexts(turnLang);
+
+  // Speed: the expensive per-turn scaffolding is opt-in. ContextGuard token accounting
+  // (pullHistory + model lookup + countTokens) and auto-tracking add latency to every
+  // message even when the model answer is short. With both switches off this function
+  // only handles attachments, project/path banners and Document RAG.
+  // `!== false` keeps minimal test doubles (which omit the key) on the historical behaviour;
+  // the real schema supplies an explicit false default, so the shipped plugin stays fast.
+  const contextGuardEnabled = turnConfig.get('contextGuardEnabled') !== false;
+  const autoTrackingEnabled = turnConfig.get('autoTrackingEnabled') !== false;
 
   // UNIFIED LANGUAGE v2 step 5 (27.10): keep the boot-bake state file in sync with THIS session's effective language —
   // after any reload, panel labels and prompt texts render in the same locale. persistConcretePick() is change-aware
@@ -825,7 +835,7 @@ export async function preprocess(
   let historyTextLength = 0; // ✅ Moved outside if-block to fix scoping
   
   // Step 0.5: ContextGuard auto-compression & token tracking
-  if (contextGuard) {
+  if (contextGuard && contextGuardEnabled) {
     try {
       console.log('[ContextGuard DEBUG] Step 1: pullHistory()...');
       const history = await ctl.pullHistory();
@@ -1346,8 +1356,7 @@ export async function preprocess(
 
   // Step 0.6: Auto-tracking analysis + checkpoint reply handling
   try {
-    const pluginConfig = ctl.getGlobalPluginConfig(configSchematics);
-    const autoTrackingEnabled = pluginConfig.get('autoTrackingEnabled') ?? true; // Default to ON
+    const pluginConfig = turnConfig;
     
     if (autoTrackingEnabled) {
       // Update tracker config from plugin settings (also includes token threshold)
