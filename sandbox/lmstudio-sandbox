@@ -42,6 +42,20 @@ BIND_HOME_ENTRIES=(
   ".local/share/LM Studio"
 )
 
+# Build toolchains. Runtimes stay read-only; only package caches are writable.
+# Without these, "build this project" fails inside the cage with "node: not found".
+BIND_HOME_RO=(
+  ".nvm"
+)
+BIND_HOME_RW=(
+  ".dotnet"
+  ".npm"
+  ".nuget"
+  ".local/share/NuGet"
+)
+NODE_BIN_DIR="$(dirname -- "$(command -v node 2>/dev/null)" 2>/dev/null || true)"
+DOTNET_BIN_DIR="$(dirname -- "$(command -v dotnet 2>/dev/null)" 2>/dev/null || true)"
+
 if [ -f "$CONFIG_FILE" ]; then
   # shellcheck disable=SC1090
   . "$CONFIG_FILE"
@@ -106,6 +120,14 @@ doctor() {
   for entry in "${BIND_HOME_ENTRIES[@]}"; do
     [ -e "$HOME/$entry" ] && echo "  [ok] bind $entry"
   done
+  for entry in "${BIND_HOME_RO[@]}"; do
+    [ -e "$HOME/$entry" ] && echo "  [ok] bind $entry (ro)"
+  done
+  for entry in "${BIND_HOME_RW[@]}"; do
+    [ -e "$HOME/$entry" ] && echo "  [ok] bind $entry (rw)"
+  done
+  [ -n "$NODE_BIN_DIR" ] && echo "  toolchain      : node at $NODE_BIN_DIR"
+  [ -n "$DOTNET_BIN_DIR" ] && echo "  toolchain      : dotnet at $DOTNET_BIN_DIR"
 
   if [ "$PROFILE" = "offline" ]; then
     echo "  net            : none (--unshare-net)"
@@ -198,6 +220,12 @@ ARGS+=(--tmpfs /home --dir "$HOME")
 for entry in "${BIND_HOME_ENTRIES[@]}"; do
   [ -e "$HOME/$entry" ] && ARGS+=(--bind "$HOME/$entry" "$HOME/$entry")
 done
+for entry in "${BIND_HOME_RO[@]}"; do
+  [ -e "$HOME/$entry" ] && ARGS+=(--ro-bind "$HOME/$entry" "$HOME/$entry")
+done
+for entry in "${BIND_HOME_RW[@]}"; do
+  [ -e "$HOME/$entry" ] && ARGS+=(--bind "$HOME/$entry" "$HOME/$entry")
+done
 
 # User extras: extra workspace roots (read-write) and external model drives (read-only,
 # only so the symlinks under ~/.lmstudio/models resolve).
@@ -250,7 +278,12 @@ set_env HOME "$HOME"
 set_env USER "${USER:-$(id -un)}"
 set_env LOGNAME "${LOGNAME:-${USER:-$(id -un)}}"
 set_env SHELL "${SHELL:-/bin/bash}"
-set_env PATH "/usr/local/bin:/usr/bin:/bin:$HOME/.lmstudio/bin"
+PATH_PREFIX=""
+for dir in "$DOTNET_BIN_DIR" "$NODE_BIN_DIR"; do
+  [ -n "$dir" ] || continue
+  case "$dir" in "$HOME"/*) PATH_PREFIX="$dir:$PATH_PREFIX" ;; esac
+done
+set_env PATH "${PATH_PREFIX}/usr/local/bin:/usr/bin:/bin:$HOME/.lmstudio/bin"
 set_env TMPDIR "/tmp"
 set_env AGENTIC_WORKSPACE_ROOT "$WORKSPACE"
 set_env AGENTIC_ALLOWED_ROOTS "$ALLOWED_ROOTS"
